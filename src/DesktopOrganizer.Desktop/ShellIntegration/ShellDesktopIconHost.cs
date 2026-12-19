@@ -17,6 +17,8 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
     private readonly IAppLogger? _logger;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _watchTimer;
+    private readonly Dictionary<string, PendingSelfMove> _pendingSelfMoves = new(StringComparer.OrdinalIgnoreCase);
+    private DesktopShellSession? _session;
     private IntPtr _lastDefView;
     private Dictionary<string, DesktopIconInfo>? _lastSnapshot;
     private bool _disposed;
@@ -34,7 +36,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         _lastDefView = DesktopShellSession.FindDefView();
         _watchTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(600)
+            Interval = TimeSpan.FromMilliseconds(1200)
         };
         _watchTimer.Tick += OnWatchTick;
         _watchTimer.Start();
@@ -81,26 +83,39 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
                 Y = globalPoint.Y - viewOrigin.Y
             };
 
-            bool moved;
-            try
+            bool moved = false;
+            for (int attempt = 0; attempt < 2 && !moved; attempt++)
             {
-                using var session = DesktopShellSession.Open();
-                int hr = session.MoveItemByFilePath(filePath, viewPoint);
-                moved = hr == 0;
-                if (!moved)
+                try
                 {
-                    _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，路径：{filePath}");
+                    int hr = GetSession().MoveItemByFilePath(filePath, viewPoint);
+                    moved = hr == 0;
+                    if (!moved)
+                    {
+                        if (attempt == 1)
+                        {
+                            _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，路径：{filePath}");
+                        }
+
+                        ResetSession();
+                    }
                 }
-            }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
-            {
-                _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
-                return false;
+                catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                {
+                    ResetSession();
+                    if (attempt == 1)
+                    {
+                        _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
+                    }
+                }
             }
 
             if (moved)
             {
-                // 立即刷新基线快照，避免本程序自身的移动被下一次轮询误报为用户拖动
+                // 记录本次程序自身移动的目标位置：Shell 位置更新可能滞后于调用返回，
+                // 若下一次轮询才看到变化，据此识别为自身移动而不是用户拖动（D-9 折叠释放时尤为关键）
+                _pendingSelfMoves[filePath] = new PendingSelfMove(monitorId, position, DateTime.UtcNow.AddSeconds(3));
+                // 立即刷新基线快照，尽量让自身移动不进入下一次轮询的变化比较
                 _lastSnapshot = CaptureSnapshot(ReadIcons(CancellationToken.None));
             }
 
@@ -129,6 +144,23 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         _disposed = true;
         _watchTimer.Stop();
         _watchTimer.Tick -= OnWatchTick;
+        ResetSession();
+    }
+
+    private DesktopShellSession GetSession() => _session ??= DesktopShellSession.Open();
+
+    private void ResetSession()
+    {
+        var session = _session;
+        _session = null;
+        try
+        {
+            session?.Dispose();
+        }
+        catch (Exception)
+        {
+            // 释放失败忽略
+        }
     }
 
     private IReadOnlyList<DesktopIconInfo> ReadIcons(CancellationToken cancellationToken)
@@ -147,8 +179,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
 
         try
         {
-            using var session = DesktopShellSession.Open();
-            var items = session.EnumerateItems();
+            var items = GetSession().EnumerateItems();
             var result = new List<DesktopIconInfo>(items.Count);
 
             foreach (var item in items)
@@ -179,7 +210,8 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            _logger?.Debug($"ReadIcons 失败：{ex.Message}");
+            ResetSession();
+            _logger?.Debug($"ReadIcons 失败（已重置桌面 Shell 会话）：{ex.Message}");
             return Array.Empty<DesktopIconInfo>();
         }
     }
@@ -196,6 +228,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         {
             var previous = _lastDefView;
             _lastDefView = currentDefView;
+            ResetSession();
             _lastSnapshot = null;
             _logger?.Warn($"检测到桌面壳层变化（Explorer 重启或重建）：old=0x{previous:X} new=0x{currentDefView:X}");
             ShellRestarted?.Invoke(this, EventArgs.Empty);
@@ -222,6 +255,15 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
             return;
         }
 
+        if (_pendingSelfMoves.Count > 0)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var expired in _pendingSelfMoves.Where(pair => pair.Value.ExpiresUtc < now).Select(pair => pair.Key).ToList())
+            {
+                _pendingSelfMoves.Remove(expired);
+            }
+        }
+
         foreach (var pair in current)
         {
             if (!previous.TryGetValue(pair.Key, out var oldIcon))
@@ -233,6 +275,11 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
             if (oldIcon.X != newIcon.X || oldIcon.Y != newIcon.Y ||
                 !string.Equals(oldIcon.MonitorId, newIcon.MonitorId, StringComparison.OrdinalIgnoreCase))
             {
+                if (IsSelfMove(newIcon))
+                {
+                    continue;
+                }
+
                 IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
                 {
                     Kind = DesktopChangeKind.Moved,
@@ -289,6 +336,21 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         }
     }
 
+    /// <summary>判断图标的本次位置变化是否正是本程序 SetIconPositionAsync 请求的目标位置。</summary>
+    private bool IsSelfMove(DesktopIconInfo icon)
+    {
+        if (string.IsNullOrWhiteSpace(icon.FilePath) ||
+            !_pendingSelfMoves.TryGetValue(icon.FilePath, out var pending))
+        {
+            return false;
+        }
+
+        _pendingSelfMoves.Remove(icon.FilePath);
+        return string.Equals(pending.MonitorId, icon.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+               pending.Position.X == icon.X &&
+               pending.Position.Y == icon.Y;
+    }
+
     private static Dictionary<string, DesktopIconInfo> CaptureSnapshot(IReadOnlyList<DesktopIconInfo> icons)
     {
         var snapshot = new Dictionary<string, DesktopIconInfo>(StringComparer.OrdinalIgnoreCase);
@@ -312,4 +374,6 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
 
         return _dispatcher.InvokeAsync(action).Task;
     }
+
+    private readonly record struct PendingSelfMove(string MonitorId, PixelPoint Position, DateTime ExpiresUtc);
 }

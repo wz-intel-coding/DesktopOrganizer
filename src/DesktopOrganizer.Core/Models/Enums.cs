@@ -44,3 +44,12 @@ public enum DesktopFileChangeKind
     Renamed,
     Changed
 }
+
+/// <summary>桌面分组标题栏右键菜单操作（M3.1）。</summary>
+public enum DesktopGroupPanelAction
+{
+    Rename,
+    ToggleCollapse,
+    ToggleLock,
+    Delete
+}

@@ -106,6 +106,184 @@ public sealed class DesktopLayoutCoordinatorTests
         Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"));
     }
 
+    [Fact]
+    public async Task GroupLifecycleActions_UpdatePanelsAndPersist()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        await harness.Coordinator.RenameGroupAsync(group.Id, "  我的软件 ");
+        Assert.Equal("我的软件", harness.PanelHost.Panels[group.Id].Name);
+        Assert.Equal("我的软件", (await harness.GroupRepository.GetByIdAsync(group.Id))!.Name);
+
+        await harness.Coordinator.SetLockedAsync(group.Id, true);
+        Assert.True(harness.PanelHost.Panels[group.Id].IsLocked);
+        Assert.True((await harness.GroupRepository.GetByIdAsync(group.Id))!.IsLocked);
+
+        await harness.Coordinator.SetAppearanceAsync(group.Id, "#243447");
+        Assert.Equal("#243447", harness.PanelHost.Panels[group.Id].BackgroundColor);
+        Assert.Equal(0.60, (await harness.GroupRepository.GetByIdAsync(group.Id))!.Opacity, 3);
+
+        await harness.Coordinator.SetCollapsedAsync(group.Id, true);
+        Assert.True(harness.PanelHost.Panels[group.Id].IsCollapsed);
+        await harness.Coordinator.SetCollapsedAsync(group.Id, false);
+        Assert.False(harness.PanelHost.Panels[group.Id].IsCollapsed);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        await harness.Coordinator.DeleteGroupAsync(group.Id);
+        Assert.False(harness.PanelHost.Panels.ContainsKey(group.Id));
+        Assert.Null(await harness.GroupRepository.GetByIdAsync(group.Id));
+    }
+
+    [Fact]
+    public async Task CreateGroup_DuplicateName_RejectedByService()
+    {
+        using var harness = new CoordinatorHarness();
+        harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.Coordinator.InitializeAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            harness.Coordinator.CreateGroupAsync(" 常用软件 ", MonitorId, new PixelRect(100, 100, 480, 540)));
+
+        var created = await harness.Coordinator.CreateGroupAsync("新分组", MonitorId, new PixelRect(100, 100, 480, 540));
+        Assert.NotNull(created);
+        Assert.Equal(2, harness.PanelHost.Panels.Count);
+    }
+
+    [Fact]
+    public async Task PanelBoundsChanged_SavesPlacementAndRearrangesIcons()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // 模拟拖动标题栏移动并调整尺寸（M3.2）
+        harness.PanelHost.RaiseBoundsChanged(group.Id, MonitorId, new PixelRect(400, 300, 900, 640));
+
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null &&
+                   saved.X == 400 && saved.Y == 300 && saved.Width == 900 && saved.Height == 640;
+        });
+        var panel = harness.PanelHost.Panels[group.Id];
+        Assert.Equal(new PixelRect(400, 300, 900, 640), new PixelRect(panel.X, panel.Y, panel.Width, panel.Height));
+        Assert.Equal((495, 470), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+    }
+
+    [Fact]
+    public async Task Collapse_MovesGroupIconsToFreeArea_AndExpandRestores()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        harness.AddIcon(@"C:\D\b.txt", 1300, 704); // 用户已有图标占用分组首个网格槽位
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1415, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        await harness.Coordinator.SetCollapsedAsync(group.Id, true);
+
+        // D-9 折叠：面板缩为标题栏，组内图标移回自由区空槽（不覆盖 b.txt 的用户位置），归属记录保留
+        Assert.True(harness.PanelHost.Panels[group.Id].IsCollapsed);
+        Assert.Equal((35, 2), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\b.txt"));
+        var collapsedItem = await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt");
+        Assert.NotNull(collapsedItem);
+        Assert.Equal(group.Id, collapsedItem.GroupId);
+
+        // D-9 展开：按归属与 SortOrder 将仍在组内的图标移回内容区（避开 b.txt 占用槽位）
+        await harness.Coordinator.SetCollapsedAsync(group.Id, false);
+        Assert.False(harness.PanelHost.Panels[group.Id].IsCollapsed);
+        Assert.Equal((1415, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Equal(group.Id, (await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"))!.GroupId);
+    }
+
+    [Fact]
+    public async Task CollapsedGroupUserMove_KeepsUserPosition_AndRemovesMembership()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        await harness.Coordinator.SetCollapsedAsync(group.Id, true);
+        Assert.NotEqual((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // D-9：折叠期间用户手动移动图标 → 以用户最后位置为准（不自动拉回）
+        harness.IconHost.SimulateUserMove(@"C:\D\a.txt", 600, 900);
+        await WaitUntilAsync(async () => await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt") is null);
+        Assert.Equal((600, 900), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // 展开时不会把已被用户接管的图标拉回分组内容区
+        await harness.Coordinator.SetCollapsedAsync(group.Id, false);
+        Assert.Equal((600, 900), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Null(await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"));
+    }
+
+    [Fact]
+    public async Task MovedIconWithinGroup_ReordersByPosition_AndPersistsSortOrder()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        harness.AddIcon(@"C:\D\b.txt", 150, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\b.txt", "b.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Equal((1415, 704), harness.IconHost.GetPosition(@"C:\D\b.txt"));
+
+        // 用户把 a.txt 拖到下一行 → 按最终位置重排：b.txt 在前
+        harness.IconHost.SimulateUserMove(@"C:\D\a.txt", 1300, 821);
+
+        await WaitUntilAsync(async () =>
+        {
+            var items = await harness.ItemService.GetByGroupAsync(group.Id);
+            return items.Count == 2 && items[0].FilePath == @"C:\D\b.txt" && items[1].FilePath == @"C:\D\a.txt";
+        });
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\b.txt"));
+        Assert.Equal((1415, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+    }
+
+    [Fact]
+    public async Task SetAllGroupsVisible_HidesPanels_MovesIconsToFreeArea_AndShowRestores()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Single(harness.PanelHost.Panels);
+
+        await harness.Coordinator.SetAllGroupsVisibleAsync(false);
+
+        // M3.5 隐藏全部分组：面板隐藏、归属保留、图标移回自由区
+        Assert.Empty(harness.PanelHost.Panels);
+        Assert.False(harness.Settings.Preferences.GroupsVisible);
+        Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"));
+        Assert.Equal((35, 2), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // 重启 / Explorer 重建（Reload）时按 groupsVisible=false 保持隐藏，不把图标拉回组内
+        await harness.Coordinator.ReloadAndApplyAsync(force: true);
+        Assert.Empty(harness.PanelHost.Panels);
+        Assert.Equal((35, 2), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        await harness.Coordinator.SetAllGroupsVisibleAsync(true);
+        Assert.Single(harness.PanelHost.Panels);
+        Assert.True(harness.Settings.Preferences.GroupsVisible);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         for (int i = 0; i < 100; i++)
@@ -138,7 +316,14 @@ public sealed class DesktopLayoutCoordinatorTests
         {
             GroupService = new DesktopGroupService(GroupRepository, Settings, Logger);
             ItemService = new DesktopItemService(ItemRepository);
-            Coordinator = new DesktopLayoutCoordinator(GroupService, ItemService, IconHost, PanelHost, MonitorService, Logger);
+            Coordinator = new DesktopLayoutCoordinator(
+                GroupService,
+                ItemService,
+                IconHost,
+                PanelHost,
+                MonitorService,
+                Settings,
+                Logger);
         }
 
         public DesktopGroup AddGroup(
@@ -259,14 +444,14 @@ public sealed class DesktopLayoutCoordinatorTests
 
     private sealed class FakeAppSettingsService : IAppSettingsService
     {
-        private AppPreferences _preferences = new();
+        public AppPreferences Preferences { get; set; } = new();
 
         public Task<AppPreferences> LoadAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(_preferences);
+            Task.FromResult(Preferences);
 
         public Task SaveAsync(AppPreferences preferences, CancellationToken cancellationToken = default)
         {
-            _preferences = preferences;
+            Preferences = preferences;
             return Task.CompletedTask;
         }
     }
@@ -431,6 +616,17 @@ public sealed class DesktopLayoutCoordinatorTests
     private sealed class FakePanelHost : IDesktopGroupPanelHost
     {
         public Dictionary<string, DesktopGroupPanel> Panels { get; } = new(StringComparer.Ordinal);
+
+        public event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested
+        {
+            add { }
+            remove { }
+        }
+
+        public event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanged;
+
+        public void RaiseBoundsChanged(string groupId, string monitorId, PixelRect bounds) =>
+            BoundsChanged?.Invoke(this, new DesktopGroupBoundsChangedEventArgs(groupId, monitorId, bounds));
 
         public Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default)
         {

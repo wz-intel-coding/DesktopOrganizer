@@ -3,7 +3,7 @@
 > 用途：把 M2 审查结论与 M3 前置决策交接给下一阶段开发者（人或 AI），作为开工依据。
 > 依据：[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)（D-8 / D-11 已更新）、[M2_POC_RESULTS.md](M2_POC_RESULTS.md)、[INTERFACES.md](INTERFACES.md)
 > 日期：2026-12-19
-> 状态：M2 已验收合并并打标签 `m2-desktop-integration`；M3 两个前置决策已敲定，可开工
+> 状态：M2 已验收合并并打标签 `m2-desktop-integration`；M3 两个前置决策已敲定，可开工（第 5 节开工顺序 1–3 步已在 `feature/m3-desktop-management` 分支完成）
 
 ---
 
@@ -113,6 +113,13 @@ M2.6 实测：**空闲单核 CPU 约 4.06%，工作集 129.2 MB**，已超过 D-
 
 M2.6 已列出候选方向：改用 `SHChangeNotifyRegister` 等 Shell 通知替代轮询、复用 Shell COM 会话减少枚举开销、降低轮询频率。
 
+**已处理（M3 开工前，2026-12-19，`feature/m3-desktop-management`）**：
+
+- `ShellDesktopIconHost` 复用桌面 Shell COM 会话（失败或 DefView 变化时自动重置重建），`GetSpacing` 按会话缓存；
+- `DesktopShellSession` 按 PIDL 内容缓存图标元数据（路径 / 显示名 / 是否文件夹）：常态轮询每图标仅 `Item` + `GetItemPosition` 两次跨进程调用，仅新增 / 重命名 / 变化的项才调用 `IShellItem` 解析；
+- 轮询间隔：`_watchTimer` 600 → 1200 ms，`_shellWatchTimer` 300 → 1000 ms；
+- 25 秒长窗口稳态采样：单核 CPU 约 **0.56%–0.62%**（原 4.06%），工作集约 126–128 MB，已满足 D-10「空闲 CPU 平均 ≤ 1%」目标。
+
 ### 3.2 环境限制未验证项（M5 补验）
 
 用户已确认接受，作为环境限制保留：
@@ -191,5 +198,5 @@ dotnet test tests/Desktop.Tests/Desktop.Tests.csproj
 
 | 编号 | 事项 | 需确认时点 |
 | --- | --- | --- |
-| D-9 | 折叠时图标移回桌面自由区的**落点规则**与冲突处理（折叠期间被用户手动移动后如何处理） | M3.3 实现前 |
-| D-10 | 空闲资源占用目标（当前 4.06% vs 目标 1%） | M5 开始前 |
+| D-9 | 折叠时图标移回桌面自由区的**落点规则**与冲突处理（折叠期间被用户手动移动后如何处理） | **已确认（2026-12-19）**：折叠释放到自由区空槽（避开已占用槽位与分组区域，冲突优先保留用户位置）；折叠期间用户手动移动以用户最后位置为准（不自动拉回；拖入其他展开分组则改归该组，停留在自由区则移出分组）；展开时按归属与 `SortOrder` 将仍在组内的图标移回内容区。详见 IMPLEMENTATION_PLAN D-9 |
+| D-10 | 空闲资源占用目标（当前 4.06% vs 目标 1%） | M5 开始前（注：空闲 CPU 已在 M3 开工前优化至 0.56%–0.62%） |

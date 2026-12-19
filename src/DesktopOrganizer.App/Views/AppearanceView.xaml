@@ -15,14 +15,125 @@
                        Style="{StaticResource PageDescriptionTextStyle}"
                        Margin="0,8,0,20" />
 
+            <TextBlock Text="{Binding StatusMessage}"
+                       Foreground="{DynamicResource ErrorTextBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,12">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Text="主题" Style="{StaticResource SectionTitleTextStyle}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <ToggleButton Content="深色"
+                                      IsChecked="{Binding IsDarkSelected, Mode=OneWay}"
+                                      Command="{Binding SelectThemeCommand}"
+                                      CommandParameter="Dark"
+                                      Style="{StaticResource ThemeOptionButtonStyle}"
+                                      Margin="0,0,8,0" />
+                        <ToggleButton Content="浅色"
+                                      IsChecked="{Binding IsLightSelected, Mode=OneWay}"
+                                      Command="{Binding SelectThemeCommand}"
+                                      CommandParameter="Light"
+                                      Style="{StaticResource ThemeOptionButtonStyle}"
+                                      Margin="0,0,8,0" />
+                        <ToggleButton Content="跟随系统"
+                                      IsChecked="{Binding IsSystemSelected, Mode=OneWay}"
+                                      Command="{Binding SelectThemeCommand}"
+                                      CommandParameter="System"
+                                      Style="{StaticResource ThemeOptionButtonStyle}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding ThemeNote}"
+                               Style="{StaticResource MutedTextStyle}"
+                               Margin="0,12,0,0" />
+                </StackPanel>
+            </Border>
+
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel>
-                    <TextBlock Text="规划内容" Style="{StaticResource SectionTitleTextStyle}" />
-                    <ItemsControl ItemsSource="{Binding PlannedFeatures}"
-                                  ItemTemplate="{StaticResource FeatureItemTemplate}"
-                                  Margin="0,10,0,0" />
-                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,16,0,12" />
-                    <TextBlock Text="{Binding PlaceholderNote}" Style="{StaticResource MutedTextStyle}" />
+                    <TextBlock Text="分组标题栏颜色" Style="{StaticResource SectionTitleTextStyle}" />
+                    <TextBlock Text="点击色块即时应用到对应分组并保存；面板边框颜色随主题强调色自动匹配。"
+                               Style="{StaticResource MutedTextStyle}"
+                               Margin="0,8,0,0" />
+
+                    <ItemsControl ItemsSource="{Binding Groups}" Margin="0,12,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource DividerBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Width="20"
+                                                    Height="20"
+                                                    CornerRadius="4"
+                                                    Background="{Binding BackgroundBrush}"
+                                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                                    BorderThickness="1"
+                                                    VerticalAlignment="Center" />
+                                            <StackPanel Margin="8,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontSize="13"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{Binding BackgroundColor}"
+                                                           Style="{StaticResource MutedTextStyle}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <ItemsControl Grid.Column="1" ItemsSource="{Binding ColorOptions}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Width="22"
+                                                            Height="22"
+                                                            Margin="0,0,6,6"
+                                                            Padding="0"
+                                                            Background="{Binding Brush}"
+                                                            BorderBrush="{DynamicResource CardBorderBrush}"
+                                                            BorderThickness="1"
+                                                            ToolTip="{Binding Hex}"
+                                                            Command="{Binding ApplyCommand}"
+                                                            FocusVisualStyle="{x:Null}"
+                                                            Cursor="Hand">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border Background="{TemplateBinding Background}"
+                                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                                                        CornerRadius="4" />
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,12" />
+                    <TextBlock Text="{Binding TransparencyNote}" Style="{StaticResource MutedTextStyle}" />
                 </StackPanel>
             </Border>
         </StackPanel>

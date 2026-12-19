@@ -38,6 +38,7 @@ public sealed class DesktopGroupService : IDesktopGroupService
         }
 
         var existing = await _repository.GetAllAsync(cancellationToken);
+        EnsureNameNotTaken(existing, normalizedName, excludeGroupId: null);
         var group = new DesktopGroup
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -59,7 +60,10 @@ public sealed class DesktopGroupService : IDesktopGroupService
     public async Task RenameGroupAsync(string groupId, string newName, CancellationToken cancellationToken = default)
     {
         var group = await GetRequiredAsync(groupId, cancellationToken);
-        group.Name = NormalizeName(newName);
+        var normalizedName = NormalizeName(newName);
+        var existing = await _repository.GetAllAsync(cancellationToken);
+        EnsureNameNotTaken(existing, normalizedName, excludeGroupId: group.Id);
+        group.Name = normalizedName;
         await _repository.UpsertAsync(group, cancellationToken);
     }
 
@@ -83,6 +87,26 @@ public sealed class DesktopGroupService : IDesktopGroupService
         group.Y = y;
         group.Width = Math.Max(GroupGridMetrics.MinGroupWidth, width);
         group.Height = Math.Max(GroupGridMetrics.MinGroupHeight, height);
+        await _repository.UpsertAsync(group, cancellationToken);
+    }
+
+    public async Task UpdatePlacementAsync(
+        string groupId,
+        string monitorId,
+        PixelRect bounds,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId))
+        {
+            throw new ArgumentException("显示器标识不能为空。", nameof(monitorId));
+        }
+
+        var group = await GetRequiredAsync(groupId, cancellationToken);
+        group.MonitorId = monitorId;
+        group.X = bounds.X;
+        group.Y = bounds.Y;
+        group.Width = Math.Max(GroupGridMetrics.MinGroupWidth, bounds.Width);
+        group.Height = Math.Max(GroupGridMetrics.MinGroupHeight, bounds.Height);
         await _repository.UpsertAsync(group, cancellationToken);
     }
 
@@ -150,6 +174,26 @@ public sealed class DesktopGroupService : IDesktopGroupService
         }
 
         return normalized;
+    }
+
+    /// <summary>D-8：不允许重名（忽略首尾空白已由 NormalizeName 处理，不区分大小写）；重命名时排除自身。</summary>
+    private static void EnsureNameNotTaken(
+        IReadOnlyList<DesktopGroup> existing,
+        string normalizedName,
+        string? excludeGroupId)
+    {
+        foreach (var group in existing)
+        {
+            if (excludeGroupId is not null && string.Equals(group.Id, excludeGroupId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (string.Equals(group.Name, normalizedName, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"已存在同名分组：{normalizedName}。", nameof(normalizedName));
+            }
+        }
     }
 
     private static bool IsValidHexColor(string? value)

@@ -19,6 +19,9 @@ public interface IDesktopGroupService
 
     Task UpdateBoundsAsync(string groupId, int x, int y, int width, int height, CancellationToken cancellationToken = default);
 
+    /// <summary>更新分组所属显示器与位置尺寸（M3.2 跨显示器拖动 / 缩放完成后保存）。</summary>
+    Task UpdatePlacementAsync(string groupId, string monitorId, PixelRect bounds, CancellationToken cancellationToken = default);
+
     Task SetAppearanceAsync(string groupId, string backgroundColor, double opacity, CancellationToken cancellationToken = default);
 
     Task SetCollapsedAsync(string groupId, bool isCollapsed, CancellationToken cancellationToken = default);

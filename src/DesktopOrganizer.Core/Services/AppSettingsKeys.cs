@@ -16,4 +16,6 @@ public static class AppSettingsKeys
     public const string WidgetsVisible = "widgetsVisible";
 
     public const string GroupsVisible = "groupsVisible";
+
+    public const string DefaultGroupsInitialized = "defaultGroupsInitialized";
 }

@@ -71,6 +71,30 @@ public sealed class DesktopGroupServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdatePlacement_UpdatesMonitorAndClampsMinimumSize()
+    {
+        var created = await _service.CreateGroupAsync("分组", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+
+        await _service.UpdatePlacementAsync(created.Id, @"\\.\DISPLAY2", new PixelRect(40, 50, 10, 20));
+
+        var loaded = await _groups.GetByIdAsync(created.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(@"\\.\DISPLAY2", loaded.MonitorId);
+        Assert.Equal(40, loaded.X);
+        Assert.Equal(50, loaded.Y);
+        Assert.Equal(GroupGridMetrics.MinGroupWidth, loaded.Width);
+        Assert.Equal(GroupGridMetrics.MinGroupHeight, loaded.Height);
+
+        await _service.UpdatePlacementAsync(created.Id, @"\\.\DISPLAY2", new PixelRect(60, 70, 500, 600));
+        loaded = await _groups.GetByIdAsync(created.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal((60, 70, 500, 600), (loaded.X, loaded.Y, loaded.Width, loaded.Height));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.UpdatePlacementAsync(created.Id, "   ", new PixelRect(0, 0, 320, 360)));
+    }
+
+    [Fact]
     public async Task InvalidInputs_Throw()
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -82,6 +106,36 @@ public sealed class DesktopGroupServiceTests : IAsyncLifetime
         await Assert.ThrowsAsync<ArgumentException>(() => _service.SetAppearanceAsync(group.Id, "red", 0.5));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _service.SetAppearanceAsync(group.Id, "#112233", 1.5));
         await Assert.ThrowsAsync<InvalidOperationException>(() => _service.RenameGroupAsync("missing", "x"));
+    }
+
+    [Fact]
+    public async Task CreateAndRenameGroup_RejectDuplicateNamesIgnoringCaseAndWhitespace()
+    {
+        var existing = await _service.CreateGroupAsync("WorkFiles", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+
+        // D-8：创建重名（忽略大小写与首尾空白）应被拒绝
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.CreateGroupAsync("  workfiles ", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360)));
+
+        // D-8：重命名为其他分组的名称应被拒绝
+        var other = await _service.CreateGroupAsync("临时文件", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.RenameGroupAsync(other.Id, "WORKFILES"));
+
+        // 重命名为自身名称（包括大小写变化）不应被拒绝
+        await _service.RenameGroupAsync(existing.Id, "workfiles");
+        await _service.RenameGroupAsync(existing.Id, "工作文件");
+        var loaded = await _groups.GetByIdAsync(existing.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal("工作文件", loaded.Name);
+    }
+
+    [Fact]
+    public async Task CreateGroup_ChineseNamesDoNotNeedDatabaseConstraint_ServiceHandlesUniqueness()
+    {
+        await _service.CreateGroupAsync("文件夹", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.CreateGroupAsync("文件夹", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360)));
+        Assert.Single(await _service.GetGroupsAsync());
     }
 
     [Fact]

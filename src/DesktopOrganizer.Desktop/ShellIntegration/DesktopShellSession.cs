@@ -15,6 +15,9 @@ internal sealed record ShellDesktopItem(
 internal sealed class DesktopShellSession : IDisposable
 {
     private readonly List<object> _comObjects = new();
+    private readonly Dictionary<string, CachedIconMetadata> _metadataCache = new(StringComparer.Ordinal);
+    private POINT? _cachedSpacing;
+    private byte[] _pidlBuffer = new byte[1024];
 
     public IFolderView2 FolderView { get; }
 
@@ -106,49 +109,62 @@ internal sealed class DesktopShellSession : IDisposable
         int hr = FolderView.ItemCount(ShellConstants.SVGIO_ALLVIEW, out int count);
         if (hr != 0)
         {
-            return items;
+            // 会话失效（典型为 Explorer 重启）：交由调用方重置缓存的会话
+            throw new COMException("读取桌面图标数量失败。", hr);
         }
 
-        FolderView.GetSpacing(out var spacing);
+        var spacing = GetCachedSpacing();
         var cellWidth = spacing.X > 0 ? spacing.X : 115;
         var cellHeight = spacing.Y > 0 ? spacing.Y : 117;
+        HashSet<string>? seenKeys = _metadataCache.Count > 0 ? new HashSet<string>(StringComparer.Ordinal) : null;
 
         for (int i = 0; i < count; i++)
         {
-            string? filePath = null;
-            var displayName = string.Empty;
-            var isFolder = false;
-
-            Guid itemIid = ShellGuids.IID_IShellItem;
-            hr = FolderView.GetItem(i, ref itemIid, out object? itemObject);
-            if (hr == 0 && itemObject is IShellItem item)
+            hr = FolderView.Item(i, out IntPtr pidl);
+            if (hr != 0)
             {
-                if (item.GetDisplayName(ShellConstants.SIGDN_FILESYSPATH, out var path) == 0)
-                {
-                    filePath = string.IsNullOrEmpty(path) ? null : path;
-                }
-
-                item.GetDisplayName(ShellConstants.SIGDN_NORMALDISPLAY, out var display);
-                displayName = display ?? string.Empty;
-                if (item.GetAttributes(ShellConstants.SFGAO_FOLDER, out uint attributes) == 0)
-                {
-                    isFolder = (attributes & ShellConstants.SFGAO_FOLDER) != 0;
-                }
+                throw new COMException($"读取桌面图标项失败（索引 {i}）。", hr);
             }
 
-            if (itemObject is not null && Marshal.IsComObject(itemObject))
+            try
             {
-                Marshal.FinalReleaseComObject(itemObject);
-            }
+                hr = FolderView.GetItemPosition(pidl, out var position);
+                if (hr != 0)
+                {
+                    throw new COMException($"读取桌面图标位置失败（索引 {i}）。", hr);
+                }
 
-            POINT position = default;
-            if (FolderView.Item(i, out IntPtr pidl) == 0)
+                // 路径 / 名称 / 文件夹属性按 PIDL 内容缓存：仅新增、重命名等变化项才调用 IShellItem 解析，
+                // 常态轮询每图标只需 Item + GetItemPosition 两次跨进程调用。
+                var key = ComputeItemKey(pidl);
+                seenKeys?.Add(key);
+                if (!_metadataCache.TryGetValue(key, out var metadata))
+                {
+                    metadata = ReadMetadata(i);
+                    _metadataCache[key] = metadata;
+                }
+
+                items.Add(new ShellDesktopItem(
+                    i,
+                    metadata.FilePath,
+                    metadata.DisplayName,
+                    metadata.IsFolder,
+                    position,
+                    cellWidth,
+                    cellHeight));
+            }
+            finally
             {
-                FolderView.GetItemPosition(pidl, out position);
                 Marshal.FreeCoTaskMem(pidl);
             }
+        }
 
-            items.Add(new ShellDesktopItem(i, filePath, displayName, isFolder, position, cellWidth, cellHeight));
+        if (seenKeys is not null && seenKeys.Count != _metadataCache.Count)
+        {
+            foreach (var staleKey in _metadataCache.Keys.Where(key => !seenKeys.Contains(key)).ToList())
+            {
+                _metadataCache.Remove(staleKey);
+            }
         }
 
         return items;
@@ -227,5 +243,72 @@ internal sealed class DesktopShellSession : IDisposable
         }
 
         _comObjects.Clear();
+        _metadataCache.Clear();
     }
+
+    private CachedIconMetadata ReadMetadata(int index)
+    {
+        string? filePath = null;
+        var displayName = string.Empty;
+        var isFolder = false;
+
+        Guid itemIid = ShellGuids.IID_IShellItem;
+        int hr = FolderView.GetItem(index, ref itemIid, out object? itemObject);
+        if (hr == 0 && itemObject is IShellItem item)
+        {
+            if (item.GetDisplayName(ShellConstants.SIGDN_FILESYSPATH, out var path) == 0)
+            {
+                filePath = string.IsNullOrEmpty(path) ? null : path;
+            }
+
+            item.GetDisplayName(ShellConstants.SIGDN_NORMALDISPLAY, out var display);
+            displayName = display ?? string.Empty;
+            if (item.GetAttributes(ShellConstants.SFGAO_FOLDER, out uint attributes) == 0)
+            {
+                isFolder = (attributes & ShellConstants.SFGAO_FOLDER) != 0;
+            }
+        }
+
+        if (itemObject is not null && Marshal.IsComObject(itemObject))
+        {
+            Marshal.FinalReleaseComObject(itemObject);
+        }
+
+        return new CachedIconMetadata(filePath, displayName, isFolder);
+    }
+
+    private string ComputeItemKey(IntPtr pidl)
+    {
+        int size = (int)DesktopNativeMethods.ILGetSize(pidl);
+        if (size <= 0)
+        {
+            return "empty";
+        }
+
+        if (_pidlBuffer.Length < size)
+        {
+            _pidlBuffer = new byte[size];
+        }
+
+        Marshal.Copy(pidl, _pidlBuffer, 0, size);
+        return Convert.ToHexString(_pidlBuffer, 0, size);
+    }
+
+    private POINT GetCachedSpacing()
+    {
+        if (_cachedSpacing is { } cached)
+        {
+            return cached;
+        }
+
+        POINT spacing = default;
+        if (FolderView.GetSpacing(out spacing) == 0 && spacing.X > 0 && spacing.Y > 0)
+        {
+            _cachedSpacing = spacing;
+        }
+
+        return spacing;
+    }
+
+    private sealed record CachedIconMetadata(string? FilePath, string DisplayName, bool IsFolder);
 }
