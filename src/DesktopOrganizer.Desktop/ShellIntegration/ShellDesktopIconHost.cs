@@ -8,15 +8,17 @@ namespace DesktopOrganizer.Desktop.ShellIntegration;
 
 /// <summary>
 /// 方案 A′ 的桌面图标宿主实现：通过 IShellWindows / IShellBrowser / IFolderView2 / IShellItem 枚举与移动原生桌面图标。
-/// 只读 + 挂载自身窗口，不反向写桌面壳层；所有 Shell COM 调用在 UI 线程执行。
+/// 只读 + 移动图标位置 + 挂载自身窗口，不反向写桌面壳层；所有 Shell COM 调用在 UI 线程执行。
+/// 通过低频轮询桌面图标快照检测拖动结束、桌面文件增删改名与 Explorer 重启。
 /// </summary>
 public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
 {
     private readonly IMonitorService _monitorService;
     private readonly IAppLogger? _logger;
     private readonly Dispatcher _dispatcher;
-    private readonly DispatcherTimer _shellWatchTimer;
+    private readonly DispatcherTimer _watchTimer;
     private IntPtr _lastDefView;
+    private Dictionary<string, DesktopIconInfo>? _lastSnapshot;
     private bool _disposed;
 
     public event EventHandler<DesktopIconsChangedEventArgs>? IconsChanged;
@@ -30,12 +32,12 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         _lastDefView = DesktopShellSession.FindDefView();
-        _shellWatchTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        _watchTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(700)
+            Interval = TimeSpan.FromMilliseconds(600)
         };
-        _shellWatchTimer.Tick += OnShellWatchTick;
-        _shellWatchTimer.Start();
+        _watchTimer.Tick += OnWatchTick;
+        _watchTimer.Start();
     }
 
     public Task<IReadOnlyList<DesktopIconInfo>> GetIconsAsync(CancellationToken cancellationToken = default)
@@ -79,22 +81,30 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
                 Y = globalPoint.Y - viewOrigin.Y
             };
 
+            bool moved;
             try
             {
                 using var session = DesktopShellSession.Open();
                 int hr = session.MoveItemByFilePath(filePath, viewPoint);
-                if (hr != 0)
+                moved = hr == 0;
+                if (!moved)
                 {
                     _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，路径：{filePath}");
                 }
-
-                return hr == 0;
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
             {
                 _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
                 return false;
             }
+
+            if (moved)
+            {
+                // 立即刷新基线快照，避免本程序自身的移动被下一次轮询误报为用户拖动
+                _lastSnapshot = CaptureSnapshot(ReadIcons(CancellationToken.None));
+            }
+
+            return moved;
         });
     }
 
@@ -103,7 +113,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         return RunOnUiThreadAsync(() =>
         {
-            _ = ReadIcons(cancellationToken);
+            _lastSnapshot = CaptureSnapshot(ReadIcons(cancellationToken));
             IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs { Kind = DesktopChangeKind.Refreshed });
             return true;
         });
@@ -117,8 +127,8 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         }
 
         _disposed = true;
-        _shellWatchTimer.Stop();
-        _shellWatchTimer.Tick -= OnShellWatchTick;
+        _watchTimer.Stop();
+        _watchTimer.Tick -= OnWatchTick;
     }
 
     private IReadOnlyList<DesktopIconInfo> ReadIcons(CancellationToken cancellationToken)
@@ -174,24 +184,123 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         }
     }
 
-    private void OnShellWatchTick(object? sender, EventArgs e)
+    private void OnWatchTick(object? sender, EventArgs e)
     {
         if (_disposed)
         {
             return;
         }
 
-        var current = DesktopShellSession.FindDefView();
-        if (current == _lastDefView)
+        var currentDefView = DesktopShellSession.FindDefView();
+        if (currentDefView != _lastDefView)
+        {
+            var previous = _lastDefView;
+            _lastDefView = currentDefView;
+            _lastSnapshot = null;
+            _logger?.Warn($"检测到桌面壳层变化（Explorer 重启或重建）：old=0x{previous:X} new=0x{currentDefView:X}");
+            ShellRestarted?.Invoke(this, EventArgs.Empty);
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs { Kind = DesktopChangeKind.Refreshed });
+            return;
+        }
+
+        PollIconChanges();
+    }
+
+    private void PollIconChanges()
+    {
+        var icons = ReadIcons(CancellationToken.None);
+        if (icons.Count == 0)
         {
             return;
         }
 
-        var previous = _lastDefView;
-        _lastDefView = current;
-        _logger?.Warn($"检测到桌面壳层变化（Explorer 重启或重建）：old=0x{previous:X} new=0x{current:X}");
-        ShellRestarted?.Invoke(this, EventArgs.Empty);
-        IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs { Kind = DesktopChangeKind.Refreshed });
+        var current = CaptureSnapshot(icons);
+        var previous = _lastSnapshot;
+        _lastSnapshot = current;
+        if (previous is null)
+        {
+            return;
+        }
+
+        foreach (var pair in current)
+        {
+            if (!previous.TryGetValue(pair.Key, out var oldIcon))
+            {
+                continue;
+            }
+
+            var newIcon = pair.Value;
+            if (oldIcon.X != newIcon.X || oldIcon.Y != newIcon.Y ||
+                !string.Equals(oldIcon.MonitorId, newIcon.MonitorId, StringComparison.OrdinalIgnoreCase))
+            {
+                IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+                {
+                    Kind = DesktopChangeKind.Moved,
+                    FilePath = newIcon.FilePath
+                });
+            }
+        }
+
+        var removed = previous.Keys.Where(path => !current.ContainsKey(path)).ToList();
+        var added = current.Keys.Where(path => !previous.ContainsKey(path)).ToList();
+
+        // 重命名配对：图标位置未变的一对移除 / 新增视为重命名
+        var renamedAdded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var renamedRemoved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var oldPath in removed)
+        {
+            var oldIcon = previous[oldPath];
+            var match = added.FirstOrDefault(newPath =>
+                !renamedAdded.Contains(newPath) &&
+                current[newPath].X == oldIcon.X &&
+                current[newPath].Y == oldIcon.Y &&
+                string.Equals(current[newPath].MonitorId, oldIcon.MonitorId, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                continue;
+            }
+
+            renamedAdded.Add(match);
+            renamedRemoved.Add(oldPath);
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Renamed,
+                OldFilePath = oldPath,
+                FilePath = match
+            });
+        }
+
+        foreach (var path in removed.Where(path => !renamedRemoved.Contains(path)))
+        {
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Removed,
+                FilePath = path
+            });
+        }
+
+        foreach (var path in added.Where(path => !renamedAdded.Contains(path)))
+        {
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Added,
+                FilePath = path
+            });
+        }
+    }
+
+    private static Dictionary<string, DesktopIconInfo> CaptureSnapshot(IReadOnlyList<DesktopIconInfo> icons)
+    {
+        var snapshot = new Dictionary<string, DesktopIconInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var icon in icons)
+        {
+            if (!string.IsNullOrWhiteSpace(icon.FilePath))
+            {
+                snapshot[icon.FilePath] = icon;
+            }
+        }
+
+        return snapshot;
     }
 
     private Task<T> RunOnUiThreadAsync<T>(Func<T> action)

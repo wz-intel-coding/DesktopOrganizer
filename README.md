@@ -153,7 +153,7 @@ DesktopOrganizer/
 └── installer/
 ```
 
-> 当前状态：M1 已完成并打标签 `m1-base-framework`；M2.0 POC 已完成并确认采用**方案 A′**（原生图标 + `SHELLDLL_DefView` 上方镂空标题栏 / 边框覆盖层，D-11）。A′ 定向验证通过，M2.1 / M2.2 桌面层核心（`MonitorService`、`ShellDesktopIconHost`、`WpfDesktopGroupPanelHost`）已实现并在真实桌面实测，详见 [docs/M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
+> 当前状态：M1 已完成并打标签 `m1-base-framework`；M2 已按方案 A′（D-11）实现桌面壳层、镂空分组面板、`DesktopLayoutCoordinator` 归属同步与 App 组合根接入，并完成启动恢复 / 拖拽归入与移出 / 强制结束重启恢复 / Explorer 重启自动重建的端到端验证（`Core.Tests` 33 + `Desktop.Tests` 13 共 46 项通过）；M2.6 剩余多显示器 / Win10 / 原生交互手动验收项待完成。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) M2 记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
 
 ## 本地数据存储
 
@@ -183,7 +183,7 @@ DesktopOrganizer/
 | 阶段 | 里程碑 | 主要内容 | 验收目标 | 状态 |
 | --- | --- | --- | --- | --- |
 | 阶段一 | M1 项目基础框架 | C# WPF 项目、MVVM 架构、主窗口、系统托盘、单实例、SQLite、后台常驻 | 软件能正常启动、退出、后台运行、保存配置 | 已完成（`m1-base-framework`） |
-| 阶段二 | M2 Windows 桌面集成（最高优先级） | 获取桌面文件 / 图标位置、分组显示层、拖拽、归属判断、Explorer 重启恢复、多显示器与 DPI | 真正能够在 Windows 桌面上创建分组，并正常管理真实桌面文件 | 进行中：已采纳方案 A′，M2.1 / M2.2 桌面层核心已实现并实测 |
+| 阶段二 | M2 Windows 桌面集成（最高优先级） | 获取桌面文件 / 图标位置、分组显示层、拖拽、归属判断、Explorer 重启恢复、多显示器与 DPI | 真正能够在 Windows 桌面上创建分组，并正常管理真实桌面文件 | 进行中：M2.1–M2.5 核心已实现并与真实 App 端到端验证；多显示器 / Win10 / 原生交互手动验收待完成 |
 | 阶段三 | M3 桌面管理功能 | 分组增删改、大小位置、拖拽归类、排序、自动分类、透明度与颜色、一键隐藏显示 | 能够完成日常桌面整理工作 | 未开始 |
 | 阶段四 | M4 小组件功能 | 数字时钟、模拟时钟、桌面日历、组件管理中心、布局保存恢复 | 时钟和日历可以独立运行，并且可以自由摆放在桌面上 | 未开始 |
 | 阶段五 | M5 完善和发布 | 开机启动、多显示器适配、异常恢复、低资源占用、Win10/11 兼容、安装包与卸载 | 可以作为正常的 Windows 桌面软件长期使用 | 未开始 |
