@@ -8,23 +8,213 @@
              d:DataContext="{d:DesignInstance Type=vm:WidgetsViewModel}"
              d:DesignHeight="600"
              d:DesignWidth="740">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="32,28,32,28">
-            <TextBlock Text="{Binding Title}" Style="{StaticResource PageTitleTextStyle}" />
-            <TextBlock Text="{Binding Description}"
-                       Style="{StaticResource PageDescriptionTextStyle}"
-                       Margin="0,8,0,20" />
-
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel>
-                    <TextBlock Text="规划内容" Style="{StaticResource SectionTitleTextStyle}" />
-                    <ItemsControl ItemsSource="{Binding PlannedFeatures}"
-                                  ItemTemplate="{StaticResource FeatureItemTemplate}"
-                                  Margin="0,10,0,0" />
-                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,16,0,12" />
-                    <TextBlock Text="{Binding PlaceholderNote}" Style="{StaticResource MutedTextStyle}" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource PageTitleTextStyle}" />
+                    <TextBlock Text="{Binding Description}"
+                               Style="{StaticResource PageDescriptionTextStyle}"
+                               Margin="0,8,0,0" />
                 </StackPanel>
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Bottom"
+                            Margin="16,0,0,0">
+                    <Button Content="数字时钟"
+                            Command="{Binding AddDigitalClockCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0" />
+                    <Button Content="模拟时钟"
+                            Command="{Binding AddAnalogClockCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0" />
+                    <Button Content="桌面日历"
+                            Command="{Binding AddCalendarCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="{Binding StatusMessage}"
+                       Foreground="{DynamicResource ErrorTextBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Margin="0,12,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <Border Margin="0,18,0,0">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="暂未添加桌面组件。点击右上角「数字时钟」「模拟时钟」或「桌面日历」开始使用（可添加多个实例）。"
+                           Style="{StaticResource BodyTextStyle}" />
             </Border>
+
+            <ItemsControl ItemsSource="{Binding Widgets}" Margin="0,18,0,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                            <TextBlock Text="{Binding StateText}" Style="{StaticResource MutedTextStyle}" />
+                                            <TextBlock Text=" · " Style="{StaticResource MutedTextStyle}" />
+                                            <TextBlock Text="{Binding PositionText}" Style="{StaticResource MutedTextStyle}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Center"
+                                                Margin="12,0,0,0">
+                                        <Button Content="{Binding VisibilityActionText}"
+                                                Command="{Binding ToggleVisibleCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                FontSize="12"
+                                                Padding="10,6"
+                                                Margin="6,0,0,0" />
+                                        <Button Content="{Binding LockActionText}"
+                                                Command="{Binding ToggleLockedCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                FontSize="12"
+                                                Padding="10,6"
+                                                Margin="6,0,0,0" />
+                                        <Button Content="删除"
+                                                Command="{Binding DeleteCommand}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                FontSize="12"
+                                                Padding="10,6"
+                                                Margin="6,0,0,0" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,10" />
+
+                                <WrapPanel Orientation="Horizontal">
+                                    <CheckBox Content="24 小时制"
+                                              IsChecked="{Binding Use24Hour, Mode=TwoWay}"
+                                              Visibility="{Binding IsDigitalClock, Converter={StaticResource BoolToVis}}"
+                                              Foreground="{DynamicResource TextPrimaryBrush}"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,14,6" />
+                                    <CheckBox Content="显示日期"
+                                              IsChecked="{Binding ShowDate, Mode=TwoWay}"
+                                              Visibility="{Binding ShowsDateOptions, Converter={StaticResource BoolToVis}}"
+                                              Foreground="{DynamicResource TextPrimaryBrush}"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,14,6" />
+                                    <CheckBox Content="显示星期"
+                                              IsChecked="{Binding ShowWeekday, Mode=TwoWay}"
+                                              Visibility="{Binding ShowsDateOptions, Converter={StaticResource BoolToVis}}"
+                                              Foreground="{DynamicResource TextPrimaryBrush}"
+                                              VerticalAlignment="Center"
+                                              Margin="0,0,14,6" />
+                                    <StackPanel Orientation="Horizontal"
+                                                Visibility="{Binding ShowsWeekStartOption, Converter={StaticResource BoolToVis}}"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,14,6">
+                                        <TextBlock Text="星期起始日"
+                                                   Style="{StaticResource FieldLabelTextStyle}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,6,0" />
+                                        <ComboBox ItemsSource="{Binding WeekStartOptions}"
+                                                  SelectedItem="{Binding WeekStartOption, Mode=TwoWay}"
+                                                  Width="72"
+                                                  FontSize="12" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
+                                        <TextBlock Text="字体大小" Style="{StaticResource FieldLabelTextStyle}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBox Text="{Binding FontSizeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Width="46"
+                                                 FontSize="12"
+                                                 Padding="6,4"
+                                                 Background="{DynamicResource CardBackgroundBrush}"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                                 BorderBrush="{DynamicResource CardBorderBrush}"
+                                                 CaretBrush="{DynamicResource TextPrimaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
+                                        <TextBlock Text="颜色" Style="{StaticResource FieldLabelTextStyle}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBox Text="{Binding FontColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Width="76"
+                                                 FontSize="12"
+                                                 Padding="6,4"
+                                                 Background="{DynamicResource CardBackgroundBrush}"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                                 BorderBrush="{DynamicResource CardBorderBrush}"
+                                                 CaretBrush="{DynamicResource TextPrimaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,6">
+                                        <TextBlock Text="背景透明度" Style="{StaticResource FieldLabelTextStyle}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBox Text="{Binding BackgroundOpacityText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 Width="46"
+                                                 FontSize="12"
+                                                 Padding="6,4"
+                                                 Background="{DynamicResource CardBackgroundBrush}"
+                                                 Foreground="{DynamicResource TextPrimaryBrush}"
+                                                 BorderBrush="{DynamicResource CardBorderBrush}"
+                                                 CaretBrush="{DynamicResource TextPrimaryBrush}" />
+                                    </StackPanel>
+                                    <Button Content="应用设置"
+                                            Command="{Binding ApplySettingsCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            FontSize="12"
+                                            Padding="12,6"
+                                            Margin="0,0,12,6" />
+                                </WrapPanel>
+
+                                <TextBlock Text="{Binding Notice}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           FontSize="12"
+                                           Margin="0,4,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Notice}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

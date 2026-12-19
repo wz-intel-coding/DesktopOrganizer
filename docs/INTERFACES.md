@@ -939,10 +939,10 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 
 | 抽象 | 实现类（规划） | 工程 / 目录 | 里程碑 |
 | --- | --- | --- | --- |
-| `IDesktopWidget` | `DigitalClockWidget`、`AnalogClockWidget`、`CalendarWidget` | `Widgets/Clock`、`Widgets/Calendar` | M4 |
-| `IWidgetFactory` | 各组件工厂 + `WidgetFactoryRegistry` | `Widgets/WidgetManager` | M4 |
-| `IWidgetManager` | `WidgetManager` | `Widgets/WidgetManager` | M4 |
-| 组件窗口宿主 | `WidgetWindowHost` | `Widgets/WidgetHost` | M4 |
+| `IDesktopWidget` | `DigitalClockWidget`、`AnalogClockWidget`、`CalendarWidget`（M4 已实现） | `Widgets/Clock`、`Widgets/Calendar` | M4 |
+| `IWidgetFactory` | `DigitalClockWidgetFactory`、`AnalogClockWidgetFactory`、`CalendarWidgetFactory`（M4 已实现） | `Widgets/Clock`、`Widgets/Calendar` | M4 |
+| `IWidgetManager` | `WidgetManager`（M4 已实现；扩展 `UpdateSettingsAsync` / `SetGlobalLayoutLocked`） | `Widgets/WidgetManager` | M4 |
+| 组件窗口宿主 | `WidgetHost` + `WidgetWindow`（M4 已实现） | `Widgets/WidgetHost` | M4 |
 | `IDesktopGroupService` | `DesktopGroupService`（已实现） | `Core/Services` | M2 / M3 |
 | `IDesktopItemService` | `DesktopItemService`（已实现） | `Core/Services` | M2 / M3 |
 | 首次启动默认分组 | `DefaultGroupInitializer`（M3.1 已实现：4 个默认分组 + `defaultGroupsInitialized` 标记） | `Core/Services` | M3 |
