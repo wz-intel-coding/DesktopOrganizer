@@ -1,0 +1,459 @@
+using System.Windows.Threading;
+using DesktopOrganizer.Core.Interfaces;
+using DesktopOrganizer.Core.Models;
+using DesktopOrganizer.Core.Services;
+using DesktopOrganizer.Desktop.DesktopItems;
+
+namespace Desktop.Tests;
+
+public sealed class DesktopLayoutCoordinatorTests
+{
+    private const string MonitorId = @"\\.\DISPLAY1";
+
+    [Fact]
+    public async Task Initialize_ShowsPanels_AndArrangesOnlyExpandedGroups()
+    {
+        using var harness = new CoordinatorHarness();
+        var expanded = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        var collapsed = harness.AddGroup("g2", "工作文件", 1250, 300, 600, 420, collapsed: true, sortOrder: 1);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        harness.AddIcon(@"C:\D\b.txt", 150, 119);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", expanded.Id);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\b.txt", "b.txt", collapsed.Id);
+
+        await harness.Coordinator.InitializeAsync();
+
+        Assert.Equal(2, harness.PanelHost.Panels.Count);
+        Assert.False(harness.PanelHost.Panels[expanded.Id].IsCollapsed);
+        Assert.True(harness.PanelHost.Panels[collapsed.Id].IsCollapsed);
+
+        // 展开分组图标排入内容区原生网格槽位（晶格原点 35,2；首个空槽 1300,704）
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        // 折叠分组图标保持在原自由区位置
+        Assert.Equal((150, 119), harness.IconHost.GetPosition(@"C:\D\b.txt"));
+    }
+
+    [Fact]
+    public async Task Arrange_AvoidsCellsOccupiedByUngroupedIcons()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\ungrouped.txt", 1300, 704);
+        harness.AddIcon(@"C:\D\grouped.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\grouped.txt", "grouped.txt", group.Id);
+
+        await harness.Coordinator.InitializeAsync();
+
+        // 首个槽位被未分组图标占用，分组图标顺延到下一个空槽
+        Assert.Equal((1415, 704), harness.IconHost.GetPosition(@"C:\D\grouped.txt"));
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\ungrouped.txt"));
+    }
+
+    [Fact]
+    public async Task MovedIconIntoAndOutOfGroup_AssignsThenRemoves()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\drag.txt", 35, 2);
+        await harness.Coordinator.InitializeAsync();
+
+        // 用户把图标拖进分组内容区网格槽位 (1415,704)
+        harness.IconHost.SimulateUserMove(@"C:\D\drag.txt", 1415, 704);
+
+        await WaitUntilAsync(async () =>
+            (await harness.ItemService.GetByFilePathAsync(@"C:\D\drag.txt"))?.GroupId == group.Id);
+        Assert.Equal(group.Id, (await harness.ItemService.GetByFilePathAsync(@"C:\D\drag.txt"))!.GroupId);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\drag.txt"));
+
+        // 用户把图标拖出分组内容区
+        harness.IconHost.SimulateUserMove(@"C:\D\drag.txt", 2200, 900);
+
+        await WaitUntilAsync(async () => await harness.ItemService.GetByFilePathAsync(@"C:\D\drag.txt") is null);
+        Assert.Null(await harness.ItemService.GetByFilePathAsync(@"C:\D\drag.txt"));
+    }
+
+    [Fact]
+    public async Task RenamedAndRemovedEvents_SyncTrackedItems()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\old.txt", 1300, 704);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\old.txt", "old.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        harness.IconHost.SimulateRename(@"C:\D\old.txt", @"C:\D\new.txt", "new.txt");
+        await WaitUntilAsync(async () => await harness.ItemService.GetByFilePathAsync(@"C:\D\new.txt") is not null);
+        var renamed = await harness.ItemService.GetByFilePathAsync(@"C:\D\new.txt");
+        Assert.NotNull(renamed);
+        Assert.Equal("new.txt", renamed.DisplayName);
+        Assert.Equal(group.Id, renamed.GroupId);
+
+        harness.IconHost.SimulateRemove(@"C:\D\new.txt");
+        await WaitUntilAsync(async () => await harness.ItemService.GetByFilePathAsync(@"C:\D\new.txt") is null);
+    }
+
+    [Fact]
+    public async Task Reload_WithEmptyIconSnapshot_DoesNotDeleteTrackedItems()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 1300, 704);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        harness.IconHost.Icons.Clear(); // 模拟 Explorer 重启中间态 Shell 不可用
+
+        await harness.Coordinator.InitializeAsync();
+
+        Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"));
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            if (await condition())
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.Fail("等待条件超时。");
+    }
+
+    private sealed class CoordinatorHarness : IDisposable
+    {
+        public MemoryGroupRepository GroupRepository { get; } = new();
+        public MemoryItemRepository ItemRepository { get; } = new();
+        public FakeAppSettingsService Settings { get; } = new();
+        public FakeLogger Logger { get; } = new();
+        public FakeIconHost IconHost { get; } = new();
+        public FakePanelHost PanelHost { get; } = new();
+        public FakeMonitorService MonitorService { get; } = new();
+        public DesktopGroupService GroupService { get; }
+        public DesktopItemService ItemService { get; }
+        public DesktopLayoutCoordinator Coordinator { get; }
+
+        public CoordinatorHarness()
+        {
+            GroupService = new DesktopGroupService(GroupRepository, Settings, Logger);
+            ItemService = new DesktopItemService(ItemRepository);
+            Coordinator = new DesktopLayoutCoordinator(GroupService, ItemService, IconHost, PanelHost, MonitorService, Logger);
+        }
+
+        public DesktopGroup AddGroup(
+            string id,
+            string name,
+            int x,
+            int y,
+            int width,
+            int height,
+            bool collapsed,
+            int sortOrder)
+        {
+            var group = new DesktopGroup
+            {
+                Id = id,
+                Name = name,
+                MonitorId = MonitorId,
+                X = x,
+                Y = y,
+                Width = width,
+                Height = height,
+                IsCollapsed = collapsed,
+                SortOrder = sortOrder
+            };
+            GroupRepository.Groups.Add(group);
+            return group;
+        }
+
+        public void AddIcon(string path, int x, int y)
+        {
+            IconHost.Icons.Add(new DesktopIconInfo
+            {
+                FilePath = path,
+                DisplayName = Path.GetFileName(path),
+                MonitorId = MonitorId,
+                X = x,
+                Y = y,
+                Width = 115,
+                Height = 117
+            });
+        }
+
+        public void Dispose() => Coordinator.Dispose();
+    }
+
+    private sealed class MemoryGroupRepository : IDesktopGroupRepository
+    {
+        public List<DesktopGroup> Groups { get; } = [];
+
+        public Task<IReadOnlyList<DesktopGroup>> GetAllAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DesktopGroup>>(Groups.OrderBy(g => g.SortOrder).ToList());
+
+        public Task<DesktopGroup?> GetByIdAsync(string id, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Groups.FirstOrDefault(g => g.Id == id));
+
+        public Task UpsertAsync(DesktopGroup group, CancellationToken cancellationToken = default)
+        {
+            Groups.RemoveAll(g => g.Id == group.Id);
+            Groups.Add(group);
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(string id, CancellationToken cancellationToken = default)
+        {
+            Groups.RemoveAll(g => g.Id == id);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MemoryItemRepository : IDesktopItemRepository
+    {
+        public List<DesktopItem> Items { get; } = [];
+
+        public Task<IReadOnlyList<DesktopItem>> GetAllAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DesktopItem>>(Items.ToList());
+
+        public Task<IReadOnlyList<DesktopItem>> GetByGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DesktopItem>>(Items.Where(i => i.GroupId == groupId).OrderBy(i => i.SortOrder).ToList());
+
+        public Task<DesktopItem?> GetByFilePathAsync(string filePath, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Items.FirstOrDefault(i => string.Equals(i.FilePath, filePath, StringComparison.OrdinalIgnoreCase)));
+
+        public Task UpsertAsync(DesktopItem item, CancellationToken cancellationToken = default)
+        {
+            var existing = Items.FirstOrDefault(i => string.Equals(i.FilePath, item.FilePath, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null && !ReferenceEquals(existing, item))
+            {
+                Items.Remove(existing);
+            }
+
+            Items.RemoveAll(i => i.Id == item.Id);
+            Items.Add(item);
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteByFilePathAsync(string filePath, CancellationToken cancellationToken = default)
+        {
+            Items.RemoveAll(i => string.Equals(i.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+            return Task.CompletedTask;
+        }
+
+        public Task UpdateSortOrdersAsync(
+            string groupId,
+            IReadOnlyDictionary<string, int> sortOrderByItemId,
+            CancellationToken cancellationToken = default)
+        {
+            foreach (var item in Items.Where(i => i.GroupId == groupId))
+            {
+                if (sortOrderByItemId.TryGetValue(item.Id, out var order))
+                {
+                    item.SortOrder = order;
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeAppSettingsService : IAppSettingsService
+    {
+        private AppPreferences _preferences = new();
+
+        public Task<AppPreferences> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(_preferences);
+
+        public Task SaveAsync(AppPreferences preferences, CancellationToken cancellationToken = default)
+        {
+            _preferences = preferences;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeLogger : IAppLogger
+    {
+        public List<string> Messages { get; } = [];
+
+        public void Trace(string message) { }
+
+        public void Debug(string message) { }
+
+        public void Info(string message) => Messages.Add(message);
+
+        public void Warn(string message) => Messages.Add(message);
+
+        public void Error(string message, Exception? exception = null) => Messages.Add(message);
+    }
+
+    private sealed class FakeMonitorService : IMonitorService
+    {
+        private readonly MonitorDescriptor _monitor = new(
+            MonitorId,
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1528),
+            1.5,
+            true);
+
+        public event EventHandler? MonitorsChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public IReadOnlyList<MonitorDescriptor> GetMonitors() => new[] { _monitor };
+
+        public MonitorDescriptor GetPrimaryMonitor() => _monitor;
+    }
+
+    private sealed class FakeIconHost : IDesktopIconHost
+    {
+        public List<DesktopIconInfo> Icons { get; } = [];
+
+        public event EventHandler<DesktopIconsChangedEventArgs>? IconsChanged;
+
+        public event EventHandler? ShellRestarted
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<IReadOnlyList<DesktopIconInfo>> GetIconsAsync(CancellationToken cancellationToken = default)
+        {
+            var snapshot = Icons.Select(Clone).ToList();
+            return Task.FromResult<IReadOnlyList<DesktopIconInfo>>(snapshot);
+        }
+
+        public Task<bool> SetIconPositionAsync(
+            string filePath,
+            string monitorId,
+            PixelPoint position,
+            CancellationToken cancellationToken = default)
+        {
+            var icon = Icons.FirstOrDefault(i => string.Equals(i.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+            if (icon is null)
+            {
+                return Task.FromResult(false);
+            }
+
+            var index = Icons.IndexOf(icon);
+            Icons[index] = new DesktopIconInfo
+            {
+                FilePath = icon.FilePath,
+                DisplayName = icon.DisplayName,
+                IsFolder = icon.IsFolder,
+                MonitorId = monitorId,
+                X = position.X,
+                Y = position.Y,
+                Width = icon.Width,
+                Height = icon.Height
+            };
+            return Task.FromResult(true);
+        }
+
+        public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public (int X, int Y) GetPosition(string path)
+        {
+            var icon = Icons.First(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            return (icon.X, icon.Y);
+        }
+
+        public void SimulateUserMove(string path, int x, int y)
+        {
+            var icon = Icons.First(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            var index = Icons.IndexOf(icon);
+            Icons[index] = new DesktopIconInfo
+            {
+                FilePath = icon.FilePath,
+                DisplayName = icon.DisplayName,
+                IsFolder = icon.IsFolder,
+                MonitorId = icon.MonitorId,
+                X = x,
+                Y = y,
+                Width = icon.Width,
+                Height = icon.Height
+            };
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Moved,
+                FilePath = path
+            });
+        }
+
+        public void SimulateRename(string oldPath, string newPath, string newDisplayName)
+        {
+            var icon = Icons.First(i => string.Equals(i.FilePath, oldPath, StringComparison.OrdinalIgnoreCase));
+            var index = Icons.IndexOf(icon);
+            Icons[index] = new DesktopIconInfo
+            {
+                FilePath = newPath,
+                DisplayName = newDisplayName,
+                IsFolder = icon.IsFolder,
+                MonitorId = icon.MonitorId,
+                X = icon.X,
+                Y = icon.Y,
+                Width = icon.Width,
+                Height = icon.Height
+            };
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Renamed,
+                OldFilePath = oldPath,
+                FilePath = newPath
+            });
+        }
+
+        public void SimulateRemove(string path)
+        {
+            Icons.RemoveAll(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Removed,
+                FilePath = path
+            });
+        }
+
+        private static DesktopIconInfo Clone(DesktopIconInfo icon) =>
+            new()
+            {
+                FilePath = icon.FilePath,
+                DisplayName = icon.DisplayName,
+                IsFolder = icon.IsFolder,
+                MonitorId = icon.MonitorId,
+                X = icon.X,
+                Y = icon.Y,
+                Width = icon.Width,
+                Height = icon.Height
+            };
+    }
+
+    private sealed class FakePanelHost : IDesktopGroupPanelHost
+    {
+        public Dictionary<string, DesktopGroupPanel> Panels { get; } = new(StringComparer.Ordinal);
+
+        public Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default)
+        {
+            Panels[panel.GroupId] = panel;
+            return Task.CompletedTask;
+        }
+
+        public Task UpdatePanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default)
+        {
+            Panels[panel.GroupId] = panel;
+            return Task.CompletedTask;
+        }
+
+        public Task HidePanelAsync(string groupId, CancellationToken cancellationToken = default)
+        {
+            Panels.Remove(groupId);
+            return Task.CompletedTask;
+        }
+
+        public Task HideAllPanelsAsync(CancellationToken cancellationToken = default)
+        {
+            Panels.Clear();
+            return Task.CompletedTask;
+        }
+    }
+}
