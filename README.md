@@ -6,7 +6,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10%20LTS-512BD4)
 ![UI](https://img.shields.io/badge/UI-WPF%20%2B%20XAML-68217A)
 ![Database](https://img.shields.io/badge/storage-SQLite-003B57)
-![Status](https://img.shields.io/badge/status-M1%20已实现（待验收）-blue)
+![Status](https://img.shields.io/badge/status-M1%20已完成%20(m1--base--framework)-blue)
 
 ## 项目简介
 
@@ -153,7 +153,7 @@ DesktopOrganizer/
 └── installer/
 ```
 
-> 当前状态：M1 已按上表建立 6 个源码工程与 3 个测试工程（解决方案 `DesktopOrganizer.slnx`），原根目录 WPF 脚手架已迁移到 `src/DesktopOrganizer.App/`。M1 已完成并通过本地构建与运行自测，处于待验收状态；M2 起的业务模块按里程碑逐步实现。
+> 当前状态：M1 已按上表建立 6 个源码工程与 3 个测试工程（解决方案 `DesktopOrganizer.slnx`），原根目录 WPF 脚手架已迁移到 `src/DesktopOrganizer.App/`，评审前置项已补齐并打标签 `m1-base-framework`；当前进入 M2（Windows 桌面集成）。
 
 ## 本地数据存储
 
@@ -182,7 +182,7 @@ DesktopOrganizer/
 
 | 阶段 | 里程碑 | 主要内容 | 验收目标 | 状态 |
 | --- | --- | --- | --- | --- |
-| 阶段一 | M1 项目基础框架 | C# WPF 项目、MVVM 架构、主窗口、系统托盘、单实例、SQLite、后台常驻 | 软件能正常启动、退出、后台运行、保存配置 | 已实现，待验收 |
+| 阶段一 | M1 项目基础框架 | C# WPF 项目、MVVM 架构、主窗口、系统托盘、单实例、SQLite、后台常驻 | 软件能正常启动、退出、后台运行、保存配置 | 已完成（`m1-base-framework`） |
 | 阶段二 | M2 Windows 桌面集成（最高优先级） | 获取桌面文件 / 图标位置、分组显示层、拖拽、归属判断、Explorer 重启恢复、多显示器与 DPI | 真正能够在 Windows 桌面上创建分组，并正常管理真实桌面文件 | 未开始 |
 | 阶段三 | M3 桌面管理功能 | 分组增删改、大小位置、拖拽归类、排序、自动分类、透明度与颜色、一键隐藏显示 | 能够完成日常桌面整理工作 | 未开始 |
 | 阶段四 | M4 小组件功能 | 数字时钟、模拟时钟、桌面日历、组件管理中心、布局保存恢复 | 时钟和日历可以独立运行，并且可以自由摆放在桌面上 | 未开始 |

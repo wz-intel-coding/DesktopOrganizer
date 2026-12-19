@@ -84,14 +84,14 @@ DesktopOrganizer/
 - `Desktop`、`Widgets` 中除视图（XAML 窗口）外，业务规则尽量下沉到 `Core.Services` 的纯函数，便于单元测试。
 - `Wallpapers` 在 V1 中仅含 `Abstractions/` 接口与空实现，以及空的 `DDW/`、`WallpaperEngine/` 目录，不注册到运行时、不提供任何 UI 入口。
 
-> 现状说明：M1.1 已完成。原根目录 WPF 脚手架已迁移到 `src/DesktopOrganizer.App/` 并删除根目录旧文件，`DesktopOrganizer.slnx` 现包含 6 个源码工程与 3 个测试工程。当前 M1 代码实现于分支 `feature/m1-foundation`，处于待验收状态。
+> 现状说明：M1 已完成并合并至 `main`，标签 `m1-base-framework`。原根目录 WPF 脚手架已迁移到 `src/DesktopOrganizer.App/`，`DesktopOrganizer.slnx` 包含 6 个源码工程与 3 个测试工程；评审前置项（P-1 ~ P-5）与 I-1 ~ I-3 已补齐。当前分支 `feature/m2-desktop-integration` 进入 M2。
 
 ## 4. 里程碑总览
 
 | 里程碑 | 对应原方案阶段 | 名称 | 优先级 | 前置里程碑 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | M0 | — | 方案设计与文档 | — | — | 已完成 |
-| M1 | 阶段一 | 项目基础框架 | 高 | M0 | 已实现，待验收 |
+| M1 | 阶段一 | 项目基础框架 | 高 | M0 | 已完成（`m1-base-framework`） |
 | M2 | 阶段二 | Windows 桌面集成（含 M2.0 技术验证门禁） | **最高** | M1 | 未开始 |
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 未开始 |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 未开始 |
