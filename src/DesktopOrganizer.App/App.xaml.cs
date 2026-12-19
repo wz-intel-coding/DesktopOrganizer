@@ -15,6 +15,9 @@ using DesktopOrganizer.Infrastructure.Configuration;
 using DesktopOrganizer.Infrastructure.Database;
 using DesktopOrganizer.Infrastructure.Logging;
 using DesktopOrganizer.Infrastructure.Windows;
+using DesktopOrganizer.Widgets.Calendar;
+using DesktopOrganizer.Widgets.Clock;
+using DesktopOrganizer.Widgets.Management;
 
 namespace DesktopOrganizer.App;
 
@@ -36,10 +39,12 @@ public partial class App : Application
     private MainViewModel? _mainViewModel;
     private DesktopOrganizeViewModel? _desktopOrganizeViewModel;
     private AppearanceViewModel? _appearanceViewModel;
+    private WidgetsViewModel? _widgetsViewModel;
     private IDesktopGroupService? _groupService;
     private IShellFileService? _shellFileService;
     private AppThemeManager? _themeManager;
     private DesktopLayoutCoordinator? _desktopCoordinator;
+    private WidgetManager? _widgetManager;
     private WpfDesktopGroupPanelHost? _groupPanelHost;
     private ShellDesktopIconHost? _desktopIconHost;
     private bool _isExiting;
@@ -181,7 +186,22 @@ public partial class App : Application
         _desktopIconHost = new ShellDesktopIconHost(monitorService, _logger);
         _groupPanelHost = new WpfDesktopGroupPanelHost(monitorService, _logger);
         _groupPanelHost.ApplyTheme(_themeManager.IsLightEffective);
+        _groupPanelHost.ApplyGlobalLayoutLock(preferences.LayoutLocked);
         _groupPanelHost.ActionRequested += OnDesktopGroupActionRequested;
+
+        var widgetRepository = new SqliteWidgetRepository(connectionFactory);
+        _widgetManager = new WidgetManager(
+            widgetRepository,
+            _settingsService,
+            monitorService,
+            new IWidgetFactory[]
+            {
+                new DigitalClockWidgetFactory(_logger),
+                new AnalogClockWidgetFactory(_logger),
+                new CalendarWidgetFactory(_logger)
+            },
+            _logger);
+        _widgetManager.SetGlobalLayoutLocked(preferences.LayoutLocked);
         _desktopCoordinator = new DesktopLayoutCoordinator(
             groupService,
             itemService,
@@ -219,9 +239,10 @@ public partial class App : Application
             _settingsService,
             _desktopCoordinator,
             ApplyTheme);
+        _widgetsViewModel = new WidgetsViewModel(_widgetManager, monitorService);
         _mainViewModel = new MainViewModel(
             _desktopOrganizeViewModel,
-            new WidgetsViewModel(),
+            _widgetsViewModel,
             _appearanceViewModel,
             new GeneralSettingsViewModel(() => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击通用设置中的退出软件")));
         _mainWindow = new MainWindow { DataContext = _mainViewModel };
@@ -262,6 +283,53 @@ public partial class App : Application
         catch (Exception ex)
         {
             _logger.Error("刷新桌面整理页分组列表失败", ex);
+        }
+
+        try
+        {
+            await _widgetManager.RestoreLayoutAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("恢复桌面小组件失败", ex);
+        }
+
+        try
+        {
+            await _widgetsViewModel.RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("刷新小组件列表失败", ex);
+        }
+    }
+
+    private async Task ToggleAllWidgetsVisibleAsync(bool visible)
+    {
+        if (_widgetManager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (visible)
+            {
+                await _widgetManager.ShowAllAsync();
+            }
+            else
+            {
+                await _widgetManager.HideAllAsync();
+            }
+
+            if (_widgetsViewModel is not null)
+            {
+                await _widgetsViewModel.RefreshAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("切换全部桌面组件显示状态失败", ex);
         }
     }
 
@@ -386,10 +454,8 @@ public partial class App : Application
             ShowMainWindow();
             _mainViewModel?.NavigateToGeneralSettings();
         });
-        _trayService.ShowAllWidgetsRequested += (_, _) =>
-            _logger?.Info("托盘命令：显示全部桌面组件（M1 占位，暂无小组件）");
-        _trayService.HideAllWidgetsRequested += (_, _) =>
-            _logger?.Info("托盘命令：隐藏全部桌面组件（M1 占位，暂无小组件）");
+        _trayService.ShowAllWidgetsRequested += (_, _) => _ = ToggleAllWidgetsVisibleAsync(true);
+        _trayService.HideAllWidgetsRequested += (_, _) => _ = ToggleAllWidgetsVisibleAsync(false);
         _trayService.ToggleLayoutLockedRequested += (_, _) => _ = ToggleLayoutLockedAsync();
         _trayService.CheckUpdateRequested += (_, _) => Dispatcher.InvokeAsync(CheckForUpdates);
         _trayService.ExitRequested += (_, _) => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击托盘退出软件");
@@ -449,7 +515,9 @@ public partial class App : Application
             preferences.LayoutLocked = !preferences.LayoutLocked;
             await _settingsService.SaveAsync(preferences);
             _trayService.SetLayoutLocked(preferences.LayoutLocked);
-            _logger?.Info($"锁定桌面布局：{(preferences.LayoutLocked ? "已开启" : "已关闭")}");
+            _groupPanelHost?.ApplyGlobalLayoutLock(preferences.LayoutLocked);
+            _widgetManager?.SetGlobalLayoutLocked(preferences.LayoutLocked);
+            _logger?.Info($"锁定桌面布局：{(preferences.LayoutLocked ? "已开启" : "已关闭")}（分组面板与桌面组件同步生效）");
         }
         catch (Exception ex)
         {
@@ -515,6 +583,18 @@ public partial class App : Application
         catch (Exception ex)
         {
             _logger?.Error("删除会话标记失败", ex);
+        }
+
+        try
+        {
+            if (_widgetManager is not null)
+            {
+                await _widgetManager.SaveLayoutAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("退出前保存小组件布局失败", ex);
         }
 
         DisposeDesktopLayer();
@@ -812,8 +892,18 @@ public partial class App : Application
             _logger?.Error("释放桌面图标宿主失败", ex);
         }
 
+        try
+        {
+            _widgetManager?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放桌面小组件失败", ex);
+        }
+
         _desktopCoordinator = null;
         _groupPanelHost = null;
         _desktopIconHost = null;
+        _widgetManager = null;
     }
 }

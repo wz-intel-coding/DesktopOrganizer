@@ -94,7 +94,7 @@ DesktopOrganizer/
 | M1 | 阶段一 | 项目基础框架 | 高 | M0 | 已完成（`m1-base-framework`） |
 | M2 | 阶段二 | Windows 桌面集成（含 M2.0 技术验证门禁） | **最高** | M1 | 已完成（`m2-desktop-integration`）；多显示器 / Win10 真机验证作为环境限制项经用户 2026-12-19 确认接受 |
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
-| M4 | 阶段四 | 小组件功能 | 高 | M3 | 未开始 |
+| M4 | 阶段四 | 小组件功能 | 高 | M3 | 开发中（`feature/m4-widgets`）：M4.1–M4.8 已实现，待验收合并 |
 | M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 未开始 |
 | M6 | 阶段六 | 后续扩展（V1 范围外） | 后续 | M5 | 后续 |
 
@@ -612,6 +612,18 @@ DesktopOrganizer/
 - [ ] 关闭并重新启动软件后，组件位置、尺寸、样式、显示状态全部恢复
 - [ ] 隐藏组件后无无效定时器消耗；空闲占用正常
 - [ ] `tests/Widgets.Tests` 全部通过；`dotnet build DesktopOrganizer.slnx` 0 错误、0 新增警告
+
+> **M4.1–M4.8 实现记录（2026-12-19，分支 `feature/m4-widgets`）**
+>
+> - **M4.1 宿主与管理**：`Widgets/Hosting/WidgetWindow`（无边框、`AllowsTransparency`、`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`、`WM_WINDOWPOSCHANGING` 保持 z 序底部、拖动与八向边缘缩放、锁定禁止）；`WidgetHost` 负责 `WidgetInstance` 相对物理像素 ↔ WPF DIP 换算与拖动 / 缩放后回写；`WidgetManager` 实现 `IWidgetManager` 并扩展 `UpdateSettingsAsync`、`SetGlobalLayoutLocked`、`WidgetsChanged`，负责添加、删除、显隐、锁定、布局保存恢复；`DigitalClockWidgetFactory` / `AnalogClockWidgetFactory` / `CalendarWidgetFactory` 支持同类型多实例。
+> - **M4.2 数字时钟**：时间 / 日期 / 星期（可分别隐藏）、12/24 小时制、字号 / 字体颜色 / 背景透明度；对齐到整秒的 1 秒 `DispatcherTimer`，隐藏时停止，同一秒不重复刷新。
+> - **M4.3 模拟时钟**：`AnalogClockFace` 自定义 `OnRender` 绘制表盘、60 刻度、时针 / 分针 / 秒针与可选日期 / 星期；`ClockFormatter.GetAnalogAngles` 纯函数；每秒更新一次，隐藏停止定时器。
+> - **M4.4 桌面日历**：`CalendarGridBuilder` 纯函数生成 6×7 月视图（周日起始 / 周一起始、闰年、跨年上下月切换、今天与选中高亮）；`CalendarWidget` 仅在月份 / 选中日期 / 跨零点（零点定时器）变化时重建网格；隐藏时停止零点定时器。
+> - **M4.5 统一管理**：管理中心「小组件」页支持添加三类组件、组件列表（类型 / 显隐 / 锁定 / 位置尺寸）、逐项设置编辑（24 小时制、显示日期、显示星期、星期起始日、字体大小 / 颜色、背景透明度）与显示 / 隐藏、锁定 / 解锁、删除；`WidgetSettingsCodec` 按 6.4 契约序列化 / 容错解析（缺失默认、非法值回退并记录日志、JSON 损坏整体回退）。
+> - **M4.6 托盘与全局锁定**：托盘「显示 / 隐藏全部桌面组件」接入 `WidgetManager.ShowAllAsync / HideAllAsync`（写 `widgetsVisible`）；「锁定桌面布局」接通 `layoutLocked`，同时作用于分组面板（`WpfDesktopGroupPanelHost.ApplyGlobalLayoutLock`）与全部小组件（`WidgetManager.SetGlobalLayoutLocked`），启动时恢复全局状态。
+> - **M4.7 性能**：数字 / 模拟时钟采用对齐整秒的 1 秒定时器，日历采用零点定时器；隐藏组件调用 `Hide()` 停止定时器且窗口不可见时暂停绘制。
+> - **M4.8 测试与验证**：`tests/Widgets.Tests` 新增 12 项测试（日历网格生成：周一 / 周日起始、闰年 2 月、跨年切换、今天 / 选中高亮；时钟格式化：12/24 小时制、日期 / 星期开关、指针角度；SettingsJson 序列化、缺失默认、非法值回退、损坏 JSON 回退）；全量测试 `Widgets.Tests` 12 + `Core.Tests` 57 + `Desktop.Tests` 34 = **103 项全部通过**，构建 0 错误 0 警告。
+> - **真机自验摘要**：启动后「小组件」页正常显示；通过页面按钮添加「数字时钟」「桌面日历」后写入 Widgets 表并在桌面显示半透明圆角卡片（数字时钟显示时间 / 日期 / 星期，日历显示年月与网格并高亮当天）。**待完整验收项**：模拟时钟真机显示、组件拖动 / 边缘缩放 / 锁定与全局锁定交互、托盘显示 / 隐藏全部组件、设置编辑界面与重启后完整恢复的真机走查（代码与单元测试已覆盖核心逻辑）。
 
 ---
 

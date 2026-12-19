@@ -40,6 +40,7 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
     private readonly Dictionary<string, PanelEntry> _panels = new(StringComparer.Ordinal);
     private IntPtr _defView;
     private bool _lightTheme;
+    private bool _globalLayoutLocked;
     private bool _disposed;
 
     public event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested;
@@ -59,6 +60,12 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         };
         _shellWatchTimer.Tick += OnShellWatchTick;
         _shellWatchTimer.Start();
+    }
+
+    /// <summary>M4.6：全局「锁定桌面布局」开关，开启时禁止所有分组面板拖动 / 缩放（等效全部分组锁定）。</summary>
+    public void ApplyGlobalLayoutLock(bool locked)
+    {
+        _globalLayoutLocked = locked;
     }
 
     /// <summary>M3.4：切换面板边框配色（深色 / 浅色主题）并重建现有面板以立即生效。</summary>
@@ -388,9 +395,9 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         }
     }
 
-    private static DragMode? HitTestDragMode(PanelEntry entry, int clientX, int clientY)
+    private DragMode? HitTestDragMode(PanelEntry entry, int clientX, int clientY)
     {
-        if (entry.Descriptor.IsLocked)
+        if (entry.Descriptor.IsLocked || _globalLayoutLocked)
         {
             return null;
         }
