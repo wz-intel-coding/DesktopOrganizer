@@ -501,16 +501,17 @@ public interface ILayoutService
 > 这一组接口是「底层桌面适配独立封装」的边界：方案 A（原生 Shell 集成）与将来可能的方案 B（自建桌面显示层）都实现同一组接口，业务层不感知差异。
 
 ```csharp
-/// <summary>桌面图标宿主：枚举图标、读取位置、移动图标、控制图标可见性，并上报桌面变化。</summary>
+/// <summary>桌面图标宿主：枚举图标、读取位置、移动图标，并上报桌面壳层变化。</summary>
 public interface IDesktopIconHost
 {
     Task<IReadOnlyList<DesktopIconInfo>> GetIconsAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>将指定文件图标移动到目标位置（相对所属显示器物理像素）。不移动文件。</summary>
-    Task<bool> SetIconPositionAsync(string filePath, PixelPoint position, CancellationToken cancellationToken = default);
-
-    /// <summary>设置指定图标的显示 / 隐藏（用于折叠分组、隐藏全部分组等，具体方式以 POC-6 结论为准）。</summary>
-    Task SetIconsVisibleAsync(IReadOnlyCollection<string> filePaths, bool visible, CancellationToken cancellationToken = default);
+    /// <summary>将指定文件图标移动到目标位置（相对所属显示器左上角的物理像素）。不移动文件。</summary>
+    Task<bool> SetIconPositionAsync(
+        string filePath,
+        string monitorId,
+        PixelPoint position,
+        CancellationToken cancellationToken = default);
 
     /// <summary>强制重新枚举桌面图标。</summary>
     Task RefreshAsync(CancellationToken cancellationToken = default);
@@ -566,7 +567,7 @@ public interface IAutoStartService
 
 契约说明：
 
-- `IDesktopIconHost.SetIconsVisibleAsync` 只影响图标显示，不改文件与归属；具体隐藏机制（例如折叠分组时隐藏组内图标）以 M2.0 的 POC-6 结论为准，可在实现时调整该方法的内部策略，但接口语义保持不变。
+- 方案 A′（D-11）下不提供单图标隐藏能力，接口已移除 `SetIconsVisibleAsync`；折叠 / 隐藏分组按 D-9 通过移动图标回桌面自由区实现，不移动源文件。
 - `IDesktopIconHost` 实现内部负责订阅 Shell 通知与 Explorer 重启检测，所有事件参数中的路径与坐标均为归一化后的值。
 - `IMonitorService.MonitorsChanged` 在分辨率变化、DPI 变化、显示器热插拔时触发；事件订阅方重新读取显示器并校正布局。
 - `IShellFileService.DeleteToRecycleBinAsync` 必须进入 Windows 回收站，禁止永久删除。
@@ -776,7 +777,7 @@ public sealed class NullWallpaperProvider : IWallpaperProvider
    - 未命中任何分组 → 从原分组移除（删除记录），图标保持原生桌面自由位置。
 6. **组内排序**：图标进入分组或组内拖动结束后，按图标位置「从上到下、从左到右」排序（Y 升序；Y 相同按 X 升序），依次编号 `SortOrder = 0..n-1`。
 7. **组内排布**：按 `SortOrder` 从内容区左上角开始逐行填充网格，单元格位置由 `GroupIconGridLayout` 计算。
-8. **折叠分组**：只显示标题栏，组内图标隐藏，不接收新图标拖入，不参与归属判定。
+8. **折叠分组**（按 D-9 / D-11）：只显示标题栏，组内图标由 `DesktopLayoutCoordinator` 移回桌面自由区（非隐藏，归属记录保留），不接收新图标拖入，不参与归属判定；展开时按归属与 `SortOrder` 移回分组内容区。
 9. **锁定分组**：只禁止移动 / 调整分组位置尺寸，不影响图标正常归入 / 移出。
 
 ### 6.3 网格与面板布局常量（初版基线）
@@ -934,12 +935,12 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `IAutoOrganizeService` | `AutoOrganizeService` | `Core/Services` | M3 |
 | `ILayoutService` | `LayoutService` | `Core/Services` | M2 / M4 / M5 |
 | 纯规则 | `DesktopItemClassifier`、`GroupHitTester`、`GroupIconGridLayout`、`GroupNameValidator`、`GroupGridMetrics` | `Core/Services` | M2 / M3 |
-| `IDesktopIconHost` | `ShellDesktopIconHost` | `Desktop/ShellIntegration` | M2 |
+| `IDesktopIconHost` | `ShellDesktopIconHost`（已实现核心） | `Desktop/ShellIntegration` | M2 |
 | `IShellFileService` | `ShellFileService` | `Desktop/ShellIntegration` | M3 |
-| `IDesktopGroupPanelHost` | `WpfDesktopGroupPanelHost` | `Desktop/DesktopHost` | M2 |
+| `IDesktopGroupPanelHost` | `WpfDesktopGroupPanelHost`（A′ 镂空覆盖层，已实现核心） | `Desktop/DesktopHost` | M2 |
 | 分组面板 / 图标同步 | `GroupPanelWindow`、`GroupPanelViewModel`、`DesktopLayoutCoordinator` | `Desktop/DesktopGroups`、`Desktop/DesktopItems` | M2 / M3 |
 | `IDesktopFileMonitor` | `DesktopFileMonitor` | `Infrastructure/Windows` | M2 |
-| `IMonitorService` | `MonitorService` | `Infrastructure/Windows` | M2 |
+| `IMonitorService` | `MonitorService`（已实现） | `Infrastructure/Windows` | M2 |
 | `IAutoStartService` | `RegistryAutoStartService` | `Infrastructure/Windows` | M5 |
 | `ITrayService` | `ShellTrayService` | `Infrastructure/Windows` | M1 |
 | `ISingleInstanceService` | `MutexSingleInstanceService` | `Infrastructure/Windows` | M1 |
