@@ -334,6 +334,85 @@ public sealed class DesktopLayoutCoordinatorTests
         Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
     }
 
+    [Fact]
+    public async Task MonitorsChanged_MigratesGroupToPrimary_AndRestoresWhenMonitorReturns()
+    {
+        using var harness = new CoordinatorHarness();
+        var primary = new MonitorDescriptor(
+            MonitorId,
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1528),
+            1.5,
+            true);
+        var secondary = new MonitorDescriptor(
+            @"\\.\DISPLAY2",
+            new PixelRect(2560, 0, 1920, 1080),
+            new PixelRect(2560, 0, 1920, 1040),
+            1.0,
+            false);
+        harness.MonitorService.SetMonitors(primary, secondary);
+
+        var group = harness.AddGroup("g1", "常用软件", 200, 100, 480, 540, collapsed: false, sortOrder: 0);
+        await harness.GroupService.UpdatePlacementAsync(group.Id, secondary.MonitorId, new PixelRect(200, 100, 480, 540));
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.Coordinator.InitializeAsync();
+
+        // 副屏断开：分组迁移回主显示器可视区域（不丢失数据）
+        harness.MonitorService.SetMonitors(primary);
+        harness.MonitorService.RaiseMonitorsChanged();
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.MonitorId == MonitorId;
+        });
+        var migrated = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(migrated);
+        Assert.Equal(MonitorId, migrated.MonitorId);
+        Assert.InRange(migrated.X, 0, 2560 - migrated.Width);
+        Assert.InRange(migrated.Y, 0, 1528 - migrated.Height);
+
+        // 副屏恢复：优先回到原显示器原位置
+        harness.MonitorService.SetMonitors(primary, secondary);
+        harness.MonitorService.RaiseMonitorsChanged();
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.MonitorId == secondary.MonitorId;
+        });
+        var restored = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(restored);
+        Assert.Equal(secondary.MonitorId, restored.MonitorId);
+        Assert.Equal((200, 100, 480, 540), (restored.X, restored.Y, restored.Width, restored.Height));
+    }
+
+    [Fact]
+    public async Task MonitorsChanged_ClampsGroupIntoShrunkWorkArea()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 2300, 1200, 480, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.Coordinator.InitializeAsync();
+
+        // 分辨率 / 工作区缩小：越界分组钳制到工作区内并保存
+        var smaller = new MonitorDescriptor(
+            MonitorId,
+            new PixelRect(0, 0, 1920, 1080),
+            new PixelRect(0, 0, 1920, 1040),
+            1.5,
+            true);
+        harness.MonitorService.SetMonitors(smaller);
+        harness.MonitorService.RaiseMonitorsChanged();
+
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.X == 1920 - 480 && saved.Y == 1040 - 540;
+        });
+        var clamped = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(clamped);
+        Assert.Equal((1440, 500), (clamped.X, clamped.Y));
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         for (int i = 0; i < 100; i++)
@@ -523,22 +602,26 @@ public sealed class DesktopLayoutCoordinatorTests
 
     private sealed class FakeMonitorService : IMonitorService
     {
-        private readonly MonitorDescriptor _monitor = new(
-            MonitorId,
-            new PixelRect(0, 0, 2560, 1600),
-            new PixelRect(0, 0, 2560, 1528),
-            1.5,
-            true);
+        private List<MonitorDescriptor> _monitors =
+        [
+            new MonitorDescriptor(
+                MonitorId,
+                new PixelRect(0, 0, 2560, 1600),
+                new PixelRect(0, 0, 2560, 1528),
+                1.5,
+                true)
+        ];
 
-        public event EventHandler? MonitorsChanged
-        {
-            add { }
-            remove { }
-        }
+        public event EventHandler? MonitorsChanged;
 
-        public IReadOnlyList<MonitorDescriptor> GetMonitors() => new[] { _monitor };
+        public void SetMonitors(params MonitorDescriptor[] monitors) => _monitors = monitors.ToList();
 
-        public MonitorDescriptor GetPrimaryMonitor() => _monitor;
+        public void RaiseMonitorsChanged() => MonitorsChanged?.Invoke(this, EventArgs.Empty);
+
+        public IReadOnlyList<MonitorDescriptor> GetMonitors() => _monitors;
+
+        public MonitorDescriptor GetPrimaryMonitor() =>
+            _monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? _monitors[0];
     }
 
     private sealed class FakeIconHost : IDesktopIconHost

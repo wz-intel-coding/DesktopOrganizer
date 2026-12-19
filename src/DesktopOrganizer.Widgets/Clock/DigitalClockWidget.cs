@@ -15,6 +15,7 @@ public sealed class DigitalClockWidget : DesktopWidgetBase
     private TextBlock? _subText;
     private DispatcherTimer? _timer;
     private int _lastSecondKey = -1;
+    private string? _lastSubLine;
 
     public DigitalClockWidget(WidgetInstance instance, IAppLogger? logger = null)
         : base(instance, logger)
@@ -68,6 +69,7 @@ public sealed class DigitalClockWidget : DesktopWidgetBase
         _timeText.FontSize = settings.FontSize;
         _subText.Foreground = brush;
         _subText.FontSize = Math.Max(10, Math.Round(settings.FontSize * 0.28));
+        _lastSubLine = null;
         UpdateClock(force: true);
     }
 
@@ -132,9 +134,14 @@ public sealed class DigitalClockWidget : DesktopWidgetBase
         _lastSecondKey = key;
         var settings = (DigitalClockSettings)Settings;
         _timeText.Text = ClockFormatter.FormatTime(now, settings.Use24Hour);
+        // 日期 / 星期行每天只变化一次：仅内容变化时才更新文本与可见性，避免每秒触发无意义布局
         var subLine = ClockFormatter.FormatSubLine(now, settings.ShowDate, settings.ShowWeekday);
-        _subText.Text = subLine;
-        _subText.Visibility = string.IsNullOrEmpty(subLine) ? Visibility.Collapsed : Visibility.Visible;
+        if (force || !string.Equals(_lastSubLine, subLine, StringComparison.Ordinal))
+        {
+            _lastSubLine = subLine;
+            _subText.Text = subLine;
+            _subText.Visibility = string.IsNullOrEmpty(subLine) ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
 }
 

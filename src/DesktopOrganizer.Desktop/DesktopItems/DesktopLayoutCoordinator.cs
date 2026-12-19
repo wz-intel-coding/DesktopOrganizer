@@ -19,6 +19,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
     private readonly IAppSettingsService _settingsService;
     private readonly IAppLogger? _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<string, SavedGroupPlacement> _missingMonitorPlacements = new(StringComparer.Ordinal);
     private DateTime _lastReloadUtc = DateTime.MinValue;
     private bool _groupsVisible = true;
     private bool _disposed;
@@ -43,6 +44,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         _iconHost.IconsChanged += OnIconsChanged;
         _iconHost.ShellRestarted += OnShellRestarted;
         _panelHost.BoundsChanged += OnPanelBoundsChanged;
+        _monitorService.MonitorsChanged += OnMonitorsChanged;
     }
 
     public Task InitializeAsync(CancellationToken cancellationToken = default) =>
@@ -467,13 +469,125 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         _iconHost.IconsChanged -= OnIconsChanged;
         _iconHost.ShellRestarted -= OnShellRestarted;
         _panelHost.BoundsChanged -= OnPanelBoundsChanged;
+        _monitorService.MonitorsChanged -= OnMonitorsChanged;
         _gate.Dispose();
+    }
+
+    private void OnMonitorsChanged(object? sender, EventArgs e)
+    {
+        _ = HandleMonitorsChangedAsync();
+    }
+
+    /// <summary>
+    /// M5.2 显示器变化（热插拔 / 分辨率 / DPI / 排列变化）：
+    /// 1) 原显示器恢复时，把曾迁移的分组还原回原显示器原位置（按新工作区钳制）；
+    /// 2) 分组所属显示器消失时迁移到主显示器可视区域并记住原位置（不丢失数据）；
+    /// 3) 分组越出工作区时钳制并保存；最后重建面板并重排图标。
+    /// </summary>
+    public async Task HandleMonitorsChangedAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var changed = false;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var monitors = _monitorService.GetMonitors();
+            if (monitors.Count == 0)
+            {
+                return;
+            }
+
+            var primary = monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors[0];
+            var groups = await _groupService.GetGroupsAsync(cancellationToken);
+
+            // 1) 原显示器恢复：优先还原迁移前的原位置
+            foreach (var group in groups)
+            {
+                if (!_missingMonitorPlacements.TryGetValue(group.Id, out var saved))
+                {
+                    continue;
+                }
+
+                var restoredMonitor = monitors.FirstOrDefault(monitor =>
+                    string.Equals(monitor.MonitorId, saved.MonitorId, StringComparison.OrdinalIgnoreCase));
+                if (restoredMonitor is null)
+                {
+                    continue;
+                }
+
+                var restoredBounds = ClampGroupBounds(restoredMonitor, saved.Bounds);
+                await _groupService.UpdatePlacementAsync(group.Id, restoredMonitor.MonitorId, restoredBounds, cancellationToken);
+                _missingMonitorPlacements.Remove(group.Id);
+                changed = true;
+                _logger?.Info($"显示器已恢复，分组 {group.Name} 还原至 {restoredMonitor.MonitorId} ({restoredBounds.X},{restoredBounds.Y})");
+            }
+
+            // 2) 迁移缺失显示器的分组 + 3) 钳制越界分组
+            groups = await _groupService.GetGroupsAsync(cancellationToken);
+            foreach (var group in groups)
+            {
+                var bounds = new PixelRect(group.X, group.Y, group.Width, group.Height);
+                var monitor = monitors.FirstOrDefault(item =>
+                    string.Equals(item.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase));
+                if (monitor is null)
+                {
+                    _missingMonitorPlacements[group.Id] = new SavedGroupPlacement(group.MonitorId, bounds);
+                    var migrated = ClampGroupBounds(primary, bounds);
+                    await _groupService.UpdatePlacementAsync(group.Id, primary.MonitorId, migrated, cancellationToken);
+                    changed = true;
+                    _logger?.Warn($"显示器 {group.MonitorId} 已断开，分组 {group.Name} 已迁移至主显示器 ({migrated.X},{migrated.Y})");
+                    continue;
+                }
+
+                var clamped = ClampGroupBounds(monitor, bounds);
+                if (clamped != bounds)
+                {
+                    await _groupService.UpdatePlacementAsync(group.Id, monitor.MonitorId, clamped, cancellationToken);
+                    changed = true;
+                    _logger?.Info($"分组 {group.Name} 超出工作区，已钳制为 ({clamped.X},{clamped.Y}) {clamped.Width}×{clamped.Height}");
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        if (changed)
+        {
+            await ReloadAndApplyAsync(force: true);
+            GroupsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private static PixelRect ClampGroupBounds(MonitorDescriptor monitor, PixelRect bounds)
+    {
+        var workLeft = monitor.WorkArea.X - monitor.Bounds.X;
+        var workTop = monitor.WorkArea.Y - monitor.Bounds.Y;
+        var workWidth = Math.Max(1, monitor.WorkArea.Width);
+        var workHeight = Math.Max(1, monitor.WorkArea.Height);
+        var width = Math.Min(Math.Max(GroupGridMetrics.MinGroupWidth, bounds.Width), workWidth);
+        var height = Math.Min(Math.Max(GroupGridMetrics.MinGroupHeight, bounds.Height), workHeight);
+        var x = Math.Clamp(bounds.X, workLeft, workLeft + Math.Max(0, workWidth - width));
+        var y = Math.Clamp(bounds.Y, workTop, workTop + Math.Max(0, workHeight - height));
+        return new PixelRect(x, y, width, height);
     }
 
     private void OnIconsChanged(object? sender, DesktopIconsChangedEventArgs e)
     {
         _ = HandleIconsChangedAsync(e);
     }
+
+    private sealed record SavedGroupPlacement(string MonitorId, PixelRect Bounds);
 
     private void OnShellRestarted(object? sender, EventArgs e)
     {

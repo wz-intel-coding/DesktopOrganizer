@@ -17,6 +17,7 @@ public sealed class WidgetManager : IWidgetManager, IDisposable
     private readonly IReadOnlyDictionary<WidgetType, IWidgetFactory> _factories;
     private readonly IAppLogger? _logger;
     private readonly Dictionary<string, WidgetRuntime> _runtimes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedWidgetPlacement> _missingMonitorPlacements = new(StringComparer.Ordinal);
     private bool _layoutLocked;
 
     public event EventHandler? WidgetsChanged;
@@ -39,7 +40,118 @@ public sealed class WidgetManager : IWidgetManager, IDisposable
         }
 
         _factories = map;
+        _monitorService.MonitorsChanged += OnMonitorsChanged;
     }
+
+    private void OnMonitorsChanged(object? sender, EventArgs e)
+    {
+        _ = HandleMonitorsChangedAsync();
+    }
+
+    /// <summary>
+    /// M5.2 显示器变化处理：原显示器恢复时还原曾迁移的组件；所属显示器消失时迁移回主显示器可视区域（不丢失数据）；
+    /// 越界 / DPI 变化后重新钳制并按相对坐标重新定位窗口。
+    /// </summary>
+    public async Task HandleMonitorsChangedAsync(CancellationToken cancellationToken = default)
+    {
+        var monitors = _monitorService.GetMonitors();
+        if (monitors.Count == 0)
+        {
+            return;
+        }
+
+        var primary = monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors[0];
+        var changed = false;
+        foreach (var runtime in _runtimes.Values.ToList())
+        {
+            var instance = runtime.Instance;
+            var current = new PixelRect(instance.X, instance.Y, instance.Width, instance.Height);
+
+            if (_missingMonitorPlacements.TryGetValue(instance.Id, out var saved))
+            {
+                var restoredMonitor = monitors.FirstOrDefault(monitor =>
+                    string.Equals(monitor.MonitorId, saved.MonitorId, StringComparison.OrdinalIgnoreCase));
+                if (restoredMonitor is not null)
+                {
+                    var restored = ClampWidgetBounds(restoredMonitor, saved.Bounds);
+                    ApplyInstanceBounds(instance, restoredMonitor.MonitorId, restored);
+                    _missingMonitorPlacements.Remove(instance.Id);
+                    RunOnUiThread(() => runtime.Host.ApplyBoundsFromInstance(monitors));
+                    await _repository.UpsertAsync(instance, cancellationToken);
+                    changed = true;
+                    _logger?.Info($"显示器已恢复，小组件还原至 {restoredMonitor.MonitorId} ({restored.X},{restored.Y})");
+                    continue;
+                }
+            }
+
+            var monitor = monitors.FirstOrDefault(item =>
+                string.Equals(item.MonitorId, instance.MonitorId, StringComparison.OrdinalIgnoreCase));
+            if (monitor is null)
+            {
+                _missingMonitorPlacements[instance.Id] = new SavedWidgetPlacement(instance.MonitorId, current);
+                var migrated = ClampWidgetBounds(primary, current);
+                ApplyInstanceBounds(instance, primary.MonitorId, migrated);
+                RunOnUiThread(() => runtime.Host.ApplyBoundsFromInstance(monitors));
+                await _repository.UpsertAsync(instance, cancellationToken);
+                changed = true;
+                _logger?.Warn($"显示器 {instance.MonitorId} 已断开，小组件已迁移至主显示器 ({migrated.X},{migrated.Y})");
+                continue;
+            }
+
+            var clamped = ClampWidgetBounds(monitor, current);
+            if (clamped != current)
+            {
+                ApplyInstanceBounds(instance, monitor.MonitorId, clamped);
+                await _repository.UpsertAsync(instance, cancellationToken);
+                changed = true;
+                _logger?.Info($"小组件超出工作区，已钳制为 ({clamped.X},{clamped.Y}) {clamped.Width}×{clamped.Height}");
+            }
+
+            // DPI / 工作区变化后按最新显示器参数重新定位窗口
+            RunOnUiThread(() => runtime.Host.ApplyBoundsFromInstance(monitors));
+        }
+
+        if (changed)
+        {
+            WidgetsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private static void ApplyInstanceBounds(WidgetInstance instance, string monitorId, PixelRect bounds)
+    {
+        instance.MonitorId = monitorId;
+        instance.X = bounds.X;
+        instance.Y = bounds.Y;
+        instance.Width = bounds.Width;
+        instance.Height = bounds.Height;
+    }
+
+    private static PixelRect ClampWidgetBounds(MonitorDescriptor monitor, PixelRect bounds)
+    {
+        var workLeft = monitor.WorkArea.X - monitor.Bounds.X;
+        var workTop = monitor.WorkArea.Y - monitor.Bounds.Y;
+        var workWidth = Math.Max(1, monitor.WorkArea.Width);
+        var workHeight = Math.Max(1, monitor.WorkArea.Height);
+        var width = Math.Min(Math.Max(1, bounds.Width), workWidth);
+        var height = Math.Min(Math.Max(1, bounds.Height), workHeight);
+        var x = Math.Clamp(bounds.X, workLeft, workLeft + Math.Max(0, workWidth - width));
+        var y = Math.Clamp(bounds.Y, workTop, workTop + Math.Max(0, workHeight - height));
+        return new PixelRect(x, y, width, height);
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.Invoke(action);
+    }
+
+    private sealed record SavedWidgetPlacement(string MonitorId, PixelRect Bounds);
 
     public Task<IReadOnlyList<WidgetInstance>> GetWidgetsAsync(CancellationToken cancellationToken = default) =>
         _repository.GetAllAsync(cancellationToken);
@@ -269,6 +381,7 @@ public sealed class WidgetManager : IWidgetManager, IDisposable
     /// <summary>关闭所有组件窗口并释放运行时资源（应用退出时调用）。</summary>
     public void Dispose()
     {
+        _monitorService.MonitorsChanged -= OnMonitorsChanged;
         foreach (var runtime in _runtimes.Values)
         {
             try
