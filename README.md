@@ -6,7 +6,7 @@
 ![.NET](https://img.shields.io/badge/.NET-10%20LTS-512BD4)
 ![UI](https://img.shields.io/badge/UI-WPF%20%2B%20XAML-68217A)
 ![Database](https://img.shields.io/badge/storage-SQLite-003B57)
-![Status](https://img.shields.io/badge/status-M2%20进行中（方案%20A′）-blue)
+![Status](https://img.shields.io/badge/status-M2%20已完成%20(m2--desktop--integration)-blue)
 
 ## 项目简介
 
@@ -153,7 +153,7 @@ DesktopOrganizer/
 └── installer/
 ```
 
-> 当前状态：M1 已完成并打标签 `m1-base-framework`；M2 已按方案 A′（D-11）完成 M2.1–M2.6 自测（桌面壳层、镂空分组面板、`DesktopLayoutCoordinator` 归属同步、App 组合根接入、原生右键 / 双击实测、空闲资源基线），`Core.Tests` 33 + `Desktop.Tests` 18 = 51 项测试全部通过；剩余多显示器 / Windows 10 真机验证待目标环境确认后合并 `main`。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) M2 记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
+> 当前状态：M1 已完成并打标签 `m1-base-framework`；M2 已按方案 A′（D-11）完成并合并 `main`、打标签 `m2-desktop-integration`（桌面壳层、镂空分组面板、`DesktopLayoutCoordinator` 归属同步、App 组合根接入、原生右键 / 双击实测、空闲资源基线；`Core.Tests` 33 + `Desktop.Tests` 18 = 51 项测试通过）。多显示器 / Windows 10 真机验证作为环境限制项经用户确认接受，留待 M5 兼容性测试阶段验证。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) M2 记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
 
 ## 本地数据存储
 
@@ -183,7 +183,7 @@ DesktopOrganizer/
 | 阶段 | 里程碑 | 主要内容 | 验收目标 | 状态 |
 | --- | --- | --- | --- | --- |
 | 阶段一 | M1 项目基础框架 | C# WPF 项目、MVVM 架构、主窗口、系统托盘、单实例、SQLite、后台常驻 | 软件能正常启动、退出、后台运行、保存配置 | 已完成（`m1-base-framework`） |
-| 阶段二 | M2 Windows 桌面集成（最高优先级） | 获取桌面文件 / 图标位置、分组显示层、拖拽、归属判断、Explorer 重启恢复、多显示器与 DPI | 真正能够在 Windows 桌面上创建分组，并正常管理真实桌面文件 | M2.1–M2.6 自测完成（51 项测试通过、真实 App 端到端与原生交互验证通过）；待真机验证多显示器 / Win10 后合并 `main` |
+| 阶段二 | M2 Windows 桌面集成（最高优先级） | 获取桌面文件 / 图标位置、分组显示层、拖拽、归属判断、Explorer 重启恢复、多显示器与 DPI | 真正能够在 Windows 桌面上创建分组，并正常管理真实桌面文件 | 已完成（`m2-desktop-integration`）；M2.1–M2.6 自测 51 项测试通过；多显示器 / Win10 真机验证作为环境限制项经用户确认接受，留待 M5 兼容性阶段 |
 | 阶段三 | M3 桌面管理功能 | 分组增删改、大小位置、拖拽归类、排序、自动分类、透明度与颜色、一键隐藏显示 | 能够完成日常桌面整理工作 | 未开始 |
 | 阶段四 | M4 小组件功能 | 数字时钟、模拟时钟、桌面日历、组件管理中心、布局保存恢复 | 时钟和日历可以独立运行，并且可以自由摆放在桌面上 | 未开始 |
 | 阶段五 | M5 完善和发布 | 开机启动、多显示器适配、异常恢复、低资源占用、Win10/11 兼容、安装包与卸载 | 可以作为正常的 Windows 桌面软件长期使用 | 未开始 |
