@@ -528,6 +528,37 @@ internal static class DesktopNativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr WindowFromPoint(POINT point);
 
+    // ---- 原生弹出菜单（桌面分组标题栏右键菜单） ----
+    public const uint MF_STRING = 0x0;
+    public const uint MF_SEPARATOR = 0x800;
+    public const uint TPM_LEFTALIGN = 0x0;
+    public const uint TPM_RIGHTBUTTON = 0x2;
+    public const uint TPM_RETURNCMD = 0x100;
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CreatePopupMenu();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AppendMenuW(IntPtr hMenu, uint uFlags, IntPtr uIDNewItem, string? lpNewItem);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyMenu(IntPtr hMenu);
+
+    [DllImport("user32.dll")]
+    public static extern int TrackPopupMenuEx(
+        IntPtr hmenu,
+        uint fuFlags,
+        int x,
+        int y,
+        IntPtr hwnd,
+        IntPtr lptpm);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
     [DllImport("shell32.dll")]
     public static extern uint ILGetSize(IntPtr pidl);
 }

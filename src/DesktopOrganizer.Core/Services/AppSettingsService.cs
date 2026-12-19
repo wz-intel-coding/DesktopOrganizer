@@ -32,6 +32,11 @@ public sealed class AppSettingsService : IAppSettingsService
         preferences.LayoutLocked = ReadBool(values, AppSettingsKeys.LayoutLocked, defaults.LayoutLocked, corrections);
         preferences.WidgetsVisible = ReadBool(values, AppSettingsKeys.WidgetsVisible, defaults.WidgetsVisible, corrections);
         preferences.GroupsVisible = ReadBool(values, AppSettingsKeys.GroupsVisible, defaults.GroupsVisible, corrections);
+        preferences.DefaultGroupsInitialized = ReadBool(
+            values,
+            AppSettingsKeys.DefaultGroupsInitialized,
+            defaults.DefaultGroupsInitialized,
+            corrections);
 
         if (corrections.Count > 0)
         {
@@ -52,7 +57,8 @@ public sealed class AppSettingsService : IAppSettingsService
             [AppSettingsKeys.DisplayMode] = preferences.DisplayMode,
             [AppSettingsKeys.LayoutLocked] = ToBooleanString(preferences.LayoutLocked),
             [AppSettingsKeys.WidgetsVisible] = ToBooleanString(preferences.WidgetsVisible),
-            [AppSettingsKeys.GroupsVisible] = ToBooleanString(preferences.GroupsVisible)
+            [AppSettingsKeys.GroupsVisible] = ToBooleanString(preferences.GroupsVisible),
+            [AppSettingsKeys.DefaultGroupsInitialized] = ToBooleanString(preferences.DefaultGroupsInitialized)
         };
         await _repository.SetManyAsync(values, cancellationToken);
     }

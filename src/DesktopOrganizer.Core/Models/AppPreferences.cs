@@ -16,4 +16,7 @@ public sealed class AppPreferences
     public bool WidgetsVisible { get; set; } = true;
 
     public bool GroupsVisible { get; set; } = true;
+
+    /// <summary>是否已完成首次启动的默认分组初始化（M3.1）；置为 true 后即使用户删除全部默认分组也不会再次自动创建。</summary>
+    public bool DefaultGroupsInitialized { get; set; }
 }

@@ -10,21 +10,118 @@
              d:DesignWidth="740">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="32,28,32,28">
-            <TextBlock Text="{Binding Title}" Style="{StaticResource PageTitleTextStyle}" />
-            <TextBlock Text="{Binding Description}"
-                       Style="{StaticResource PageDescriptionTextStyle}"
-                       Margin="0,8,0,20" />
-
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel>
-                    <TextBlock Text="规划内容" Style="{StaticResource SectionTitleTextStyle}" />
-                    <ItemsControl ItemsSource="{Binding PlannedFeatures}"
-                                  ItemTemplate="{StaticResource FeatureItemTemplate}"
-                                  Margin="0,10,0,0" />
-                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,16,0,12" />
-                    <TextBlock Text="{Binding PlaceholderNote}" Style="{StaticResource MutedTextStyle}" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource PageTitleTextStyle}" />
+                    <TextBlock Text="{Binding Description}"
+                               Style="{StaticResource PageDescriptionTextStyle}"
+                               Margin="0,8,0,0" />
                 </StackPanel>
+                <Button Grid.Column="1"
+                        Content="新建分组"
+                        Command="{Binding CreateGroupCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        VerticalAlignment="Bottom"
+                        Margin="16,0,0,0" />
+            </Grid>
+
+            <TextBlock Text="{Binding StatusMessage}"
+                       Foreground="#F87171"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Margin="0,12,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <Border Margin="0,18,0,0">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="暂无桌面分组，点击右上角「新建分组」开始整理桌面。"
+                           Style="{StaticResource BodyTextStyle}" />
             </Border>
+
+            <ItemsControl ItemsSource="{Binding Groups}" Margin="0,18,0,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <TextBlock Text="{Binding IconCountText}" Style="{StaticResource MutedTextStyle}" />
+                                        <TextBlock Text=" · " Style="{StaticResource MutedTextStyle}" />
+                                        <TextBlock Text="{Binding StateText}" Style="{StaticResource MutedTextStyle}" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding PositionText}"
+                                               Style="{StaticResource MutedTextStyle}"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="12,0,0,0">
+                                    <Button Content="重命名"
+                                            Command="{Binding DataContext.RenameGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            FontSize="12"
+                                            Padding="10,6"
+                                            Margin="6,0,0,0" />
+                                    <Button Content="{Binding CollapseActionText}"
+                                            Command="{Binding DataContext.ToggleCollapseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            FontSize="12"
+                                            Padding="10,6"
+                                            Margin="6,0,0,0" />
+                                    <Button Content="{Binding LockActionText}"
+                                            Command="{Binding DataContext.ToggleLockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            FontSize="12"
+                                            Padding="10,6"
+                                            Margin="6,0,0,0" />
+                                    <Button Content="删除"
+                                            Command="{Binding DataContext.DeleteGroupCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            FontSize="12"
+                                            Padding="10,6"
+                                            Margin="6,0,0,0" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

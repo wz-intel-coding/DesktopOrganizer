@@ -37,9 +37,10 @@ public sealed class AppSettingsServiceTests : IAsyncLifetime
         Assert.False(preferences.LayoutLocked);
         Assert.True(preferences.WidgetsVisible);
         Assert.True(preferences.GroupsVisible);
+        Assert.False(preferences.DefaultGroupsInitialized);
 
         var stored = await _repository.GetAllAsync();
-        Assert.Equal(7, stored.Count);
+        Assert.Equal(8, stored.Count);
         Assert.Equal("false", stored[AppSettingsKeys.AutoStart]);
         Assert.Equal("Dark", stored[AppSettingsKeys.Theme]);
         Assert.Equal("zh-CN", stored[AppSettingsKeys.Language]);
@@ -47,6 +48,7 @@ public sealed class AppSettingsServiceTests : IAsyncLifetime
         Assert.Equal("false", stored[AppSettingsKeys.LayoutLocked]);
         Assert.Equal("true", stored[AppSettingsKeys.WidgetsVisible]);
         Assert.Equal("true", stored[AppSettingsKeys.GroupsVisible]);
+        Assert.Equal("false", stored[AppSettingsKeys.DefaultGroupsInitialized]);
         Assert.Empty(_logger.Warnings);
     }
 
@@ -62,7 +64,8 @@ public sealed class AppSettingsServiceTests : IAsyncLifetime
             DisplayMode = "Compact",
             LayoutLocked = true,
             WidgetsVisible = false,
-            GroupsVisible = false
+            GroupsVisible = false,
+            DefaultGroupsInitialized = true
         };
 
         await service.SaveAsync(preferences);
@@ -77,6 +80,7 @@ public sealed class AppSettingsServiceTests : IAsyncLifetime
         Assert.True(reloaded.LayoutLocked);
         Assert.False(reloaded.WidgetsVisible);
         Assert.False(reloaded.GroupsVisible);
+        Assert.True(reloaded.DefaultGroupsInitialized);
     }
 
     [Fact]

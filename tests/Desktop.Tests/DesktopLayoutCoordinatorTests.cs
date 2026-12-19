@@ -106,6 +106,50 @@ public sealed class DesktopLayoutCoordinatorTests
         Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"));
     }
 
+    [Fact]
+    public async Task GroupLifecycleActions_UpdatePanelsAndPersist()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        await harness.Coordinator.RenameGroupAsync(group.Id, "  我的软件 ");
+        Assert.Equal("我的软件", harness.PanelHost.Panels[group.Id].Name);
+        Assert.Equal("我的软件", (await harness.GroupRepository.GetByIdAsync(group.Id))!.Name);
+
+        await harness.Coordinator.SetLockedAsync(group.Id, true);
+        Assert.True(harness.PanelHost.Panels[group.Id].IsLocked);
+        Assert.True((await harness.GroupRepository.GetByIdAsync(group.Id))!.IsLocked);
+
+        await harness.Coordinator.SetCollapsedAsync(group.Id, true);
+        Assert.True(harness.PanelHost.Panels[group.Id].IsCollapsed);
+        await harness.Coordinator.SetCollapsedAsync(group.Id, false);
+        Assert.False(harness.PanelHost.Panels[group.Id].IsCollapsed);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        await harness.Coordinator.DeleteGroupAsync(group.Id);
+        Assert.False(harness.PanelHost.Panels.ContainsKey(group.Id));
+        Assert.Null(await harness.GroupRepository.GetByIdAsync(group.Id));
+    }
+
+    [Fact]
+    public async Task CreateGroup_DuplicateName_RejectedByService()
+    {
+        using var harness = new CoordinatorHarness();
+        harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.Coordinator.InitializeAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            harness.Coordinator.CreateGroupAsync(" 常用软件 ", MonitorId, new PixelRect(100, 100, 480, 540)));
+
+        var created = await harness.Coordinator.CreateGroupAsync("新分组", MonitorId, new PixelRect(100, 100, 480, 540));
+        Assert.NotNull(created);
+        Assert.Equal(2, harness.PanelHost.Panels.Count);
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         for (int i = 0; i < 100; i++)
@@ -431,6 +475,12 @@ public sealed class DesktopLayoutCoordinatorTests
     private sealed class FakePanelHost : IDesktopGroupPanelHost
     {
         public Dictionary<string, DesktopGroupPanel> Panels { get; } = new(StringComparer.Ordinal);
+
+        public event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested
+        {
+            add { }
+            remove { }
+        }
 
         public Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default)
         {

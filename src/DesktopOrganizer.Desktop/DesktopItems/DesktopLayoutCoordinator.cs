@@ -143,6 +143,145 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
     }
 
+    /// <summary>分组数据发生变化（创建 / 重命名 / 删除 / 锁定 / 折叠）后触发，供管理界面刷新。</summary>
+    public event EventHandler? GroupsChanged;
+
+    /// <summary>管理入口创建分组并立即显示其桌面面板（D-8 重名校验由分组服务执行）。</summary>
+    public async Task<DesktopGroup?> CreateGroupAsync(
+        string name,
+        string monitorId,
+        PixelRect bounds,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        DesktopGroup group;
+        try
+        {
+            group = await _groupService.CreateGroupAsync(name, monitorId, bounds, cancellationToken);
+            await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+            _logger?.Info($"已创建分组：{group.Name}");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+        return group;
+    }
+
+    /// <summary>管理入口重命名分组并刷新对应桌面面板（D-8 查重由分组服务执行）。</summary>
+    public async Task RenameGroupAsync(string groupId, string newName, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await _groupService.RenameGroupAsync(groupId, newName, cancellationToken);
+            await RefreshPanelCoreAsync(groupId, cancellationToken);
+            _logger?.Info($"已重命名分组：{groupId} → {newName.Trim()}");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>管理入口删除分组：级联删除归属记录（图标恢复未分组）并隐藏对应桌面面板。</summary>
+    public async Task DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await _groupService.DeleteGroupAsync(groupId, cancellationToken);
+            await _panelHost.HidePanelAsync(groupId, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>管理入口切换分组锁定状态并刷新对应桌面面板。</summary>
+    public async Task SetLockedAsync(string groupId, bool locked, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await _groupService.SetLockedAsync(groupId, locked, cancellationToken);
+            await RefreshPanelCoreAsync(groupId, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>管理入口切换分组折叠状态：面板缩为标题栏 / 恢复尺寸，展开时重新排布组内图标。</summary>
+    public async Task SetCollapsedAsync(string groupId, bool collapsed, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await _groupService.SetCollapsedAsync(groupId, collapsed, cancellationToken);
+            var group = await RefreshPanelCoreAsync(groupId, cancellationToken);
+            if (group is not null && !group.IsCollapsed)
+            {
+                // 展开：按归属与 SortOrder 将图标移回分组内容区（折叠时移回自由区的规则在 M3.3 按 D-9 确认结果实现）
+                var icons = await _iconHost.GetIconsAsync(cancellationToken);
+                await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task<DesktopGroup?> RefreshPanelCoreAsync(string groupId, CancellationToken cancellationToken)
+    {
+        var group = (await _groupService.GetGroupsAsync(cancellationToken))
+            .FirstOrDefault(item => string.Equals(item.Id, groupId, StringComparison.Ordinal));
+        if (group is not null)
+        {
+            await _panelHost.UpdatePanelAsync(ToPanelDescriptor(group), cancellationToken);
+        }
+
+        return group;
+    }
+
     public async Task UpdateGroupPanelAsync(DesktopGroup group, CancellationToken cancellationToken = default)
     {
         if (_disposed || group is null)

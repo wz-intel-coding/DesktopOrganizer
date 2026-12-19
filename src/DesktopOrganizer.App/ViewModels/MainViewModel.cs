@@ -9,7 +9,7 @@ public partial class MainViewModel : ObservableObject
 
     public object CurrentPage => SelectedItem.Page;
 
-    public string VersionText => $"v{AppInfo.Version} · M1 基础框架";
+    public string VersionText => $"v{AppInfo.Version} · M3 桌面管理";
 
     [ObservableProperty]
     private NavigationItem _selectedItem;

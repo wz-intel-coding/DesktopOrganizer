@@ -21,6 +21,11 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
     private const int TitleBarHeightDip = 36;
     private const int BorderThicknessDip = 3;
     private const int CornerRadiusDip = 14;
+    private const int WmContextMenu = 0x007B;
+    private const int MenuRename = 1;
+    private const int MenuToggleCollapse = 2;
+    private const int MenuToggleLock = 3;
+    private const int MenuDelete = 4;
 
     private readonly IMonitorService _monitorService;
     private readonly IAppLogger? _logger;
@@ -29,6 +34,8 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
     private readonly Dictionary<string, PanelEntry> _panels = new(StringComparer.Ordinal);
     private IntPtr _defView;
     private bool _disposed;
+
+    public event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested;
 
     public WpfDesktopGroupPanelHost(IMonitorService monitorService, IAppLogger? logger = null)
     {
@@ -233,6 +240,16 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
 
         var source = new HwndSource(parameters);
         var hwnd = source.Handle;
+        source.AddHook((IntPtr hookHwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+        {
+            if (msg == WmContextMenu)
+            {
+                handled = true;
+                ShowTitleBarMenu(entry, hookHwnd);
+            }
+
+            return IntPtr.Zero;
+        });
 
         var root = new Grid { Background = backgroundBrush };
         var titleBar = new Border
@@ -283,6 +300,62 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
 
         entry.Source = source;
         entry.Hwnd = hwnd;
+    }
+
+    private void ShowTitleBarMenu(PanelEntry entry, IntPtr hwnd)
+    {
+        var descriptor = entry.Descriptor;
+        var menu = DesktopNativeMethods.CreatePopupMenu();
+        if (menu == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            DesktopNativeMethods.AppendMenuW(menu, DesktopNativeMethods.MF_STRING, new IntPtr(MenuRename), "重命名");
+            DesktopNativeMethods.AppendMenuW(
+                menu,
+                DesktopNativeMethods.MF_STRING,
+                new IntPtr(MenuToggleCollapse),
+                descriptor.IsCollapsed ? "展开" : "折叠");
+            DesktopNativeMethods.AppendMenuW(
+                menu,
+                DesktopNativeMethods.MF_STRING,
+                new IntPtr(MenuToggleLock),
+                descriptor.IsLocked ? "解锁" : "锁定");
+            DesktopNativeMethods.AppendMenuW(menu, DesktopNativeMethods.MF_SEPARATOR, IntPtr.Zero, null);
+            DesktopNativeMethods.AppendMenuW(menu, DesktopNativeMethods.MF_STRING, new IntPtr(MenuDelete), "删除分组");
+
+            if (!DesktopNativeMethods.GetCursorPos(out var cursor))
+            {
+                return;
+            }
+
+            int command = DesktopNativeMethods.TrackPopupMenuEx(
+                menu,
+                DesktopNativeMethods.TPM_LEFTALIGN | DesktopNativeMethods.TPM_RIGHTBUTTON | DesktopNativeMethods.TPM_RETURNCMD,
+                cursor.X,
+                cursor.Y,
+                hwnd,
+                IntPtr.Zero);
+            DesktopGroupPanelAction? action = command switch
+            {
+                MenuRename => DesktopGroupPanelAction.Rename,
+                MenuToggleCollapse => DesktopGroupPanelAction.ToggleCollapse,
+                MenuToggleLock => DesktopGroupPanelAction.ToggleLock,
+                MenuDelete => DesktopGroupPanelAction.Delete,
+                _ => null
+            };
+            if (action is not null)
+            {
+                ActionRequested?.Invoke(this, new DesktopGroupActionRequestedEventArgs(descriptor.GroupId, action.Value));
+            }
+        }
+        finally
+        {
+            DesktopNativeMethods.DestroyMenu(menu);
+        }
     }
 
     private static void ApplyRegion(IntPtr hwnd, int width, int height, double dpiScale, bool collapsed)

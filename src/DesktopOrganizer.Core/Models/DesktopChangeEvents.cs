@@ -19,3 +19,17 @@ public sealed class DesktopFileChangedEventArgs : EventArgs
 
     public DesktopFileChangeKind Kind { get; init; }
 }
+
+/// <summary>桌面分组标题栏右键菜单操作请求（M3.1）。</summary>
+public sealed class DesktopGroupActionRequestedEventArgs : EventArgs
+{
+    public DesktopGroupActionRequestedEventArgs(string groupId, DesktopGroupPanelAction action)
+    {
+        GroupId = groupId;
+        Action = action;
+    }
+
+    public string GroupId { get; }
+
+    public DesktopGroupPanelAction Action { get; }
+}

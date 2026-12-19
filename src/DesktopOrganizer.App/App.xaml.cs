@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using DesktopOrganizer.App.ViewModels;
+using DesktopOrganizer.App.Views;
 using DesktopOrganizer.Core.Interfaces;
 using DesktopOrganizer.Core.Models;
 using DesktopOrganizer.Core.Services;
@@ -32,6 +33,8 @@ public partial class App : Application
     private ITrayService? _trayService;
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
+    private DesktopOrganizeViewModel? _desktopOrganizeViewModel;
+    private IDesktopGroupService? _groupService;
     private DesktopLayoutCoordinator? _desktopCoordinator;
     private WpfDesktopGroupPanelHost? _groupPanelHost;
     private ShellDesktopIconHost? _desktopIconHost;
@@ -164,10 +167,12 @@ public partial class App : Application
         var groupRepository = new SqliteDesktopGroupRepository(connectionFactory);
         var itemRepository = new SqliteDesktopItemRepository(connectionFactory);
         var groupService = new DesktopGroupService(groupRepository, _settingsService, _logger);
+        _groupService = groupService;
         var itemService = new DesktopItemService(itemRepository);
         var monitorService = new MonitorService();
         _desktopIconHost = new ShellDesktopIconHost(monitorService, _logger);
         _groupPanelHost = new WpfDesktopGroupPanelHost(monitorService, _logger);
+        _groupPanelHost.ActionRequested += OnDesktopGroupActionRequested;
         _desktopCoordinator = new DesktopLayoutCoordinator(
             groupService,
             itemService,
@@ -181,8 +186,17 @@ public partial class App : Application
         _trayService.SetLayoutLocked(preferences.LayoutLocked);
         SubscribeTrayEvents();
 
+        _desktopOrganizeViewModel = new DesktopOrganizeViewModel(
+            groupService,
+            itemService,
+            monitorService,
+            _desktopCoordinator)
+        {
+            RequestGroupName = PromptGroupName,
+            ConfirmDelete = ConfirmDeleteGroup
+        };
         _mainViewModel = new MainViewModel(
-            new DesktopOrganizeViewModel(),
+            _desktopOrganizeViewModel,
             new WidgetsViewModel(),
             new AppearanceViewModel(),
             new GeneralSettingsViewModel(() => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击通用设置中的退出软件")));
@@ -195,12 +209,122 @@ public partial class App : Application
 
         try
         {
+            var defaultGroupInitializer = new DefaultGroupInitializer(
+                groupService,
+                monitorService,
+                _settingsService,
+                _logger);
+            await defaultGroupInitializer.EnsureInitializedAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("初始化默认桌面分组失败", ex);
+        }
+
+        try
+        {
             await _desktopCoordinator.InitializeAsync();
             _logger.Info("桌面分组层初始化完成（方案 A′ 镂空覆盖层）");
         }
         catch (Exception ex)
         {
             _logger.Error("桌面分组层初始化失败，桌面分组功能暂不可用", ex);
+        }
+
+        try
+        {
+            await _desktopOrganizeViewModel.RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("刷新桌面整理页分组列表失败", ex);
+        }
+    }
+
+    private string? PromptGroupName(string title, string initialName)
+    {
+        var dialog = new GroupNameDialog(title, initialName);
+        if (_mainWindow is { IsVisible: true })
+        {
+            dialog.Owner = _mainWindow;
+        }
+
+        return dialog.ShowDialog() == true ? dialog.GroupName : null;
+    }
+
+    private bool ConfirmDeleteGroup(string groupName)
+    {
+        return MessageBox.Show(
+            $"确定要删除分组「{groupName}」吗？\n\n删除后组内图标恢复为未分组状态，不会删除桌面文件。",
+            AppInfo.DisplayName,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
+
+    /// <summary>桌面分组标题栏右键菜单操作（M3.1）：重命名 / 折叠展开 / 锁定解锁 / 删除。</summary>
+    private async void OnDesktopGroupActionRequested(object? sender, DesktopGroupActionRequestedEventArgs e)
+    {
+        if (_desktopCoordinator is null || _groupService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var group = (await _groupService.GetGroupsAsync()).FirstOrDefault(item =>
+                string.Equals(item.Id, e.GroupId, StringComparison.Ordinal));
+            if (group is null)
+            {
+                return;
+            }
+
+            switch (e.Action)
+            {
+                case DesktopGroupPanelAction.Rename:
+                {
+                    var input = PromptGroupName("重命名分组", group.Name);
+                    if (input is null)
+                    {
+                        return;
+                    }
+
+                    var newName = input.Trim();
+                    if (newName.Length == 0 || string.Equals(newName, group.Name, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    await _desktopCoordinator.RenameGroupAsync(group.Id, newName);
+                    break;
+                }
+
+                case DesktopGroupPanelAction.ToggleCollapse:
+                    await _desktopCoordinator.SetCollapsedAsync(group.Id, !group.IsCollapsed);
+                    break;
+
+                case DesktopGroupPanelAction.ToggleLock:
+                    await _desktopCoordinator.SetLockedAsync(group.Id, !group.IsLocked);
+                    break;
+
+                case DesktopGroupPanelAction.Delete:
+                    if (!ConfirmDeleteGroup(group.Name))
+                    {
+                        return;
+                    }
+
+                    await _desktopCoordinator.DeleteGroupAsync(group.Id);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("处理桌面分组标题栏菜单操作失败", ex);
+            MessageBox.Show(
+                $"操作失败：{ex.Message}",
+                AppInfo.DisplayName,
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
     }
 
@@ -623,7 +747,11 @@ public partial class App : Application
 
         try
         {
-            _groupPanelHost?.Dispose();
+            if (_groupPanelHost is not null)
+            {
+                _groupPanelHost.ActionRequested -= OnDesktopGroupActionRequested;
+                _groupPanelHost.Dispose();
+            }
         }
         catch (Exception ex)
         {
