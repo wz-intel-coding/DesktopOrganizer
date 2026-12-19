@@ -85,6 +85,36 @@ public sealed class DesktopGroupServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CreateAndRenameGroup_RejectDuplicateNamesIgnoringCaseAndWhitespace()
+    {
+        var existing = await _service.CreateGroupAsync("WorkFiles", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+
+        // D-8：创建重名（忽略大小写与首尾空白）应被拒绝
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.CreateGroupAsync("  workfiles ", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360)));
+
+        // D-8：重命名为其他分组的名称应被拒绝
+        var other = await _service.CreateGroupAsync("临时文件", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.RenameGroupAsync(other.Id, "WORKFILES"));
+
+        // 重命名为自身名称（包括大小写变化）不应被拒绝
+        await _service.RenameGroupAsync(existing.Id, "workfiles");
+        await _service.RenameGroupAsync(existing.Id, "工作文件");
+        var loaded = await _groups.GetByIdAsync(existing.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal("工作文件", loaded.Name);
+    }
+
+    [Fact]
+    public async Task CreateGroup_ChineseNamesDoNotNeedDatabaseConstraint_ServiceHandlesUniqueness()
+    {
+        await _service.CreateGroupAsync("文件夹", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.CreateGroupAsync("文件夹", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360)));
+        Assert.Single(await _service.GetGroupsAsync());
+    }
+
+    [Fact]
     public async Task DeleteGroup_RemovesFromRepository_AndSetAllVisiblePersistsPreference()
     {
         var group = await _service.CreateGroupAsync("分组", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
