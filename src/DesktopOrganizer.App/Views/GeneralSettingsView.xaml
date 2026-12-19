@@ -65,10 +65,35 @@
                                    Style="{StaticResource FieldLabelTextStyle}"
                                    Margin="0,0,0,16" />
                         <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,16">
-                            <TextBlock Text="{Binding AutoStartStatusText}" Style="{StaticResource FieldValueTextStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding AutoStartStatusText}"
+                                           Style="{StaticResource FieldValueTextStyle}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,12,0" />
+                                <Button Content="{Binding AutoStartToggleText}"
+                                        Command="{Binding ToggleAutoStartCommand}"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        FontSize="12"
+                                        Padding="12,6" />
+                            </StackPanel>
                             <TextBlock Text="{Binding AutoStartNote}"
                                        Style="{StaticResource MutedTextStyle}"
-                                       Margin="0,4,0,0" />
+                                       Margin="0,6,0,0" />
+                            <TextBlock Text="{Binding StatusMessage}"
+                                       Foreground="{DynamicResource ErrorTextBrush}"
+                                       FontSize="12"
+                                       Margin="0,6,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
 
                         <TextBlock Grid.Row="1" Grid.Column="0"

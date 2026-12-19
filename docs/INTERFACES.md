@@ -955,7 +955,7 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | 分组面板 / 图标同步 | `DesktopLayoutCoordinator`（已实现 M2.3–M2.5 核心、M3.1 分组生命周期操作、M3.2 位置尺寸持久化与重排、M3.3 D-9 折叠释放 / 展开收回） | `Desktop/DesktopGroups`、`Desktop/DesktopItems` | M2 / M3 |
 | `IDesktopFileMonitor` | `DesktopFileMonitor` | `Infrastructure/Windows` | M2 |
 | `IMonitorService` | `MonitorService`（已实现） | `Infrastructure/Windows` | M2 |
-| `IAutoStartService` | `RegistryAutoStartService` | `Infrastructure/Windows` | M5 |
+| `IAutoStartService` | `RegistryAutoStartService`（M5.1 已实现：HKCU Run 项读写；`--autostart` 静默启动） | `Infrastructure/Windows` | M5 |
 | `ITrayService` | `ShellTrayService` | `Infrastructure/Windows` | M1 |
 | `ISingleInstanceService` | `MutexSingleInstanceService` | `Infrastructure/Windows` | M1 |
 | `IAppSettingsService` | `AppSettingsService` | `Core/Services`（使用 `IAppSettingsRepository`） | M1 |

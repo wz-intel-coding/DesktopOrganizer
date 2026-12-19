@@ -95,7 +95,7 @@ DesktopOrganizer/
 | M2 | 阶段二 | Windows 桌面集成（含 M2.0 技术验证门禁） | **最高** | M1 | 已完成（`m2-desktop-integration`）；多显示器 / Win10 真机验证作为环境限制项经用户 2026-12-19 确认接受 |
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 已完成（`m4-widgets`） |
-| M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 未开始 |
+| M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 开发中（`feature/m5-release`）：M5.1 开机启动已完成，其余进行中 |
 | M6 | 阶段六 | 后续扩展（V1 范围外） | 后续 | M5 | 后续 |
 
 里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`。
@@ -637,6 +637,8 @@ DesktopOrganizer/
 1. 实现 `RegistryAutoStartService : IAutoStartService`：读写当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `DesktopOrganizer` 项（无需管理员权限）。
 2. 通用设置页提供「开机启动」开关，切换时同步注册表与 `AppSettings.autoStart`，并以注册表实际状态为准回显。
 3. 卸载时清除该启动项。
+
+> **M5.1 实现记录（2026-12-19，`feature/m5-release`）**：新增 `RegistryAutoStartService`（`Infrastructure/Windows`），读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `DesktopOrganizer` 项，命令行格式 `"<exe>" --autostart`；`IsEnabledAsync` 以注册表实际状态为准并与当前可执行文件路径比对（程序目录迁移后旧路径不误判为已开启）。通用设置页显示实际状态（已开启 / 未开启）与「开启开机启动 / 关闭开机启动」按钮，切换时同步注册表与 `AppSettings.autoStart`；`--autostart` 启动时主管理窗口保持隐藏、静默驻留系统托盘。新增 2 项测试（使用临时 HKCU 子键隔离，不污染真实启动项并自动清理）：读写与移除启动项、路径变化后不误判并覆写。真机验证：界面开启后注册表写入正确命令行且 `autoStart=true`；`--autostart` 启动进程存活、主窗口不可见并记录「以开机启动模式运行」；正常重启后回显「已开启」；界面关闭后启动项移除、`autoStart=false`；测试结束已清理启动项与测试数据。全量测试 `Core.Tests` 59 + `Desktop.Tests` 34 + `Widgets.Tests` 12 = **105 项全部通过**，构建 0 错误 0 警告。
 
 #### M5.2 多显示器适配完善
 
