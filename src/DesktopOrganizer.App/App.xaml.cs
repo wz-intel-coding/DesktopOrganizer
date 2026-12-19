@@ -6,6 +6,9 @@ using DesktopOrganizer.App.ViewModels;
 using DesktopOrganizer.Core.Interfaces;
 using DesktopOrganizer.Core.Models;
 using DesktopOrganizer.Core.Services;
+using DesktopOrganizer.Desktop.DesktopHost;
+using DesktopOrganizer.Desktop.DesktopItems;
+using DesktopOrganizer.Desktop.ShellIntegration;
 using DesktopOrganizer.Infrastructure.Configuration;
 using DesktopOrganizer.Infrastructure.Database;
 using DesktopOrganizer.Infrastructure.Logging;
@@ -29,6 +32,9 @@ public partial class App : Application
     private ITrayService? _trayService;
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
+    private DesktopLayoutCoordinator? _desktopCoordinator;
+    private WpfDesktopGroupPanelHost? _groupPanelHost;
+    private ShellDesktopIconHost? _desktopIconHost;
     private bool _isExiting;
     private bool _isShuttingDown;
     private bool _isHandlingFatalException;
@@ -56,6 +62,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         UnregisterGlobalExceptionHandlers();
+        DisposeDesktopLayer();
         try
         {
             _trayService?.Dispose();
@@ -154,6 +161,21 @@ public partial class App : Application
         var preferences = await _settingsService.LoadAsync();
         _logger.Info("全局配置已加载");
 
+        var groupRepository = new SqliteDesktopGroupRepository(connectionFactory);
+        var itemRepository = new SqliteDesktopItemRepository(connectionFactory);
+        var groupService = new DesktopGroupService(groupRepository, _settingsService, _logger);
+        var itemService = new DesktopItemService(itemRepository);
+        var monitorService = new MonitorService();
+        _desktopIconHost = new ShellDesktopIconHost(monitorService, _logger);
+        _groupPanelHost = new WpfDesktopGroupPanelHost(monitorService, _logger);
+        _desktopCoordinator = new DesktopLayoutCoordinator(
+            groupService,
+            itemService,
+            _desktopIconHost,
+            _groupPanelHost,
+            monitorService,
+            _logger);
+
         _trayService = new ShellTrayService(_logger);
         _trayService.Initialize();
         _trayService.SetLayoutLocked(preferences.LayoutLocked);
@@ -170,6 +192,16 @@ public partial class App : Application
         MainWindow = _mainWindow;
         _mainWindow.Show();
         _logger.Info("主管理窗口已显示，进入后台常驻");
+
+        try
+        {
+            await _desktopCoordinator.InitializeAsync();
+            _logger.Info("桌面分组层初始化完成（方案 A′ 镂空覆盖层）");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("桌面分组层初始化失败，桌面分组功能暂不可用", ex);
+        }
     }
 
     private void SubscribeTrayEvents()
@@ -316,6 +348,8 @@ public partial class App : Application
             _logger?.Error("删除会话标记失败", ex);
         }
 
+        DisposeDesktopLayer();
+
         try
         {
             _trayService?.Dispose();
@@ -439,6 +473,8 @@ public partial class App : Application
         {
             _logger?.Error("启动失败退出时删除会话标记失败", ex);
         }
+
+        DisposeDesktopLayer();
 
         try
         {
@@ -564,12 +600,47 @@ public partial class App : Application
         }
     }
 
-    /// <summary>尽力恢复 Windows 原生桌面可见状态；M1 尚无桌面层，M2 起在此恢复图标与面板状态。</summary>
+    /// <summary>尽力恢复 Windows 原生桌面可见状态：关闭镂空覆盖层面板（不触碰原生桌面壳层）。</summary>
     private void TryRestoreNativeDesktopState()
     {
+        DisposeDesktopLayer();
         if (_mainWindow is not null && _mainWindow.IsVisible)
         {
             _mainWindow.Hide();
         }
+    }
+
+    private void DisposeDesktopLayer()
+    {
+        try
+        {
+            _desktopCoordinator?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放桌面布局协调器失败", ex);
+        }
+
+        try
+        {
+            _groupPanelHost?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放分组面板宿主失败", ex);
+        }
+
+        try
+        {
+            _desktopIconHost?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放桌面图标宿主失败", ex);
+        }
+
+        _desktopCoordinator = null;
+        _groupPanelHost = null;
+        _desktopIconHost = null;
     }
 }

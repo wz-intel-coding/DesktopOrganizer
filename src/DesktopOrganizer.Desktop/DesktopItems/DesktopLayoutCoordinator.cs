@@ -1,0 +1,407 @@
+using System.IO;
+using DesktopOrganizer.Core.Interfaces;
+using DesktopOrganizer.Core.Models;
+using DesktopOrganizer.Core.Services;
+
+namespace DesktopOrganizer.Desktop.DesktopItems;
+
+/// <summary>
+/// 分组数据 ↔ 原生桌面图标位置的同步协调器：
+/// 启动 / Explorer 重启时恢复分组面板与图标排布；拖拽结束判定归属与排序；桌面文件增删改名同步；折叠分组不参与归属判定。
+/// </summary>
+public sealed class DesktopLayoutCoordinator : IDisposable
+{
+    private readonly IDesktopGroupService _groupService;
+    private readonly IDesktopItemService _itemService;
+    private readonly IDesktopIconHost _iconHost;
+    private readonly IDesktopGroupPanelHost _panelHost;
+    private readonly IMonitorService _monitorService;
+    private readonly IAppLogger? _logger;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private DateTime _lastReloadUtc = DateTime.MinValue;
+    private bool _disposed;
+
+    public DesktopLayoutCoordinator(
+        IDesktopGroupService groupService,
+        IDesktopItemService itemService,
+        IDesktopIconHost iconHost,
+        IDesktopGroupPanelHost panelHost,
+        IMonitorService monitorService,
+        IAppLogger? logger = null)
+    {
+        _groupService = groupService ?? throw new ArgumentNullException(nameof(groupService));
+        _itemService = itemService ?? throw new ArgumentNullException(nameof(itemService));
+        _iconHost = iconHost ?? throw new ArgumentNullException(nameof(iconHost));
+        _panelHost = panelHost ?? throw new ArgumentNullException(nameof(panelHost));
+        _monitorService = monitorService ?? throw new ArgumentNullException(nameof(monitorService));
+        _logger = logger;
+
+        _iconHost.IconsChanged += OnIconsChanged;
+        _iconHost.ShellRestarted += OnShellRestarted;
+    }
+
+    public Task InitializeAsync(CancellationToken cancellationToken = default) =>
+        ReloadAndApplyAsync(cancellationToken);
+
+    /// <summary>加载分组与归属记录，显示 / 更新全部分组面板，并对齐展开分组的图标排布。</summary>
+    public async Task ReloadAndApplyAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_disposed || (DateTime.UtcNow - _lastReloadUtc).TotalMilliseconds < 300)
+            {
+                return;
+            }
+
+            var groups = await _groupService.GetGroupsAsync(cancellationToken);
+            var icons = await _iconHost.GetIconsAsync(cancellationToken);
+            if (icons.Count == 0)
+            {
+                // 桌面 Shell 暂不可用（如 Explorer 重启中间态）：不做对账，避免误删归属记录
+                return;
+            }
+
+            var iconsByPath = BuildIconMap(icons);
+            var groupIds = groups.Select(group => group.Id).ToHashSet(StringComparer.Ordinal);
+
+            // 对账 DesktopItems：清理已删除文件、同步显示名
+            var items = await _itemService.GetAllAsync(cancellationToken);
+            foreach (var item in items)
+            {
+                if (!groupIds.Contains(item.GroupId))
+                {
+                    continue;
+                }
+
+                if (!iconsByPath.TryGetValue(item.FilePath, out var icon))
+                {
+                    await _itemService.RemoveFromGroupAsync(item.FilePath, cancellationToken);
+                    continue;
+                }
+
+                if (!string.Equals(item.DisplayName, icon.DisplayName, StringComparison.Ordinal))
+                {
+                    await _itemService.AssignToGroupAsync(item.FilePath, icon.DisplayName, item.GroupId, cancellationToken);
+                }
+            }
+
+            // 重建面板：先隐藏再按当前分组显示
+            await _panelHost.HideAllPanelsAsync(cancellationToken);
+            foreach (var group in groups)
+            {
+                await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+            }
+
+            // 展开分组按 SortOrder 重新排布图标（折叠分组图标保持在桌面自由区）
+            icons = await _iconHost.GetIconsAsync(cancellationToken);
+            foreach (var group in groups.Where(group => !group.IsCollapsed))
+            {
+                await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+            }
+
+            _lastReloadUtc = DateTime.UtcNow;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>对指定分组执行图标排布（展开分组排入内容区；折叠分组由 M3 折叠交互负责移回自由区）。</summary>
+    public async Task ArrangeGroupIconsAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var groups = await _groupService.GetGroupsAsync(cancellationToken);
+            var group = groups.FirstOrDefault(item => string.Equals(item.Id, groupId, StringComparison.Ordinal));
+            if (group is null)
+            {
+                return;
+            }
+
+            var icons = await _iconHost.GetIconsAsync(cancellationToken);
+            if (!group.IsCollapsed)
+            {
+                await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task UpdateGroupPanelAsync(DesktopGroup group, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || group is null)
+        {
+            return;
+        }
+
+        await _panelHost.UpdatePanelAsync(ToPanelDescriptor(group), cancellationToken);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _iconHost.IconsChanged -= OnIconsChanged;
+        _iconHost.ShellRestarted -= OnShellRestarted;
+        _gate.Dispose();
+    }
+
+    private void OnIconsChanged(object? sender, DesktopIconsChangedEventArgs e)
+    {
+        _ = HandleIconsChangedAsync(e);
+    }
+
+    private void OnShellRestarted(object? sender, EventArgs e)
+    {
+        _ = ReloadAndApplyAsync();
+    }
+
+    private async Task HandleIconsChangedAsync(DesktopIconsChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (e.Kind == DesktopChangeKind.Refreshed)
+            {
+                await ReloadAndApplyAsync();
+                return;
+            }
+
+            await _gate.WaitAsync();
+            try
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                switch (e.Kind)
+                {
+                    case DesktopChangeKind.Removed when !string.IsNullOrWhiteSpace(e.FilePath):
+                        await _itemService.RemoveFromGroupAsync(e.FilePath!);
+                        break;
+
+                    case DesktopChangeKind.Renamed
+                        when !string.IsNullOrWhiteSpace(e.OldFilePath) && !string.IsNullOrWhiteSpace(e.FilePath):
+                    {
+                        var icons = await _iconHost.GetIconsAsync();
+                        var displayName = icons.FirstOrDefault(icon =>
+                                              string.Equals(icon.FilePath, e.FilePath, StringComparison.OrdinalIgnoreCase))?.DisplayName
+                                          ?? Path.GetFileName(e.FilePath!);
+                        await _itemService.SyncRenamedAsync(e.OldFilePath!, e.FilePath!, displayName);
+                        break;
+                    }
+
+                    case DesktopChangeKind.Moved when !string.IsNullOrWhiteSpace(e.FilePath):
+                    {
+                        var icons = await _iconHost.GetIconsAsync();
+                        await HandleMovedIconCoreAsync(e.FilePath!, icons);
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("处理桌面图标变化失败", ex);
+        }
+    }
+
+    private async Task HandleMovedIconCoreAsync(string filePath, IReadOnlyList<DesktopIconInfo> icons)
+    {
+        var icon = icons.FirstOrDefault(item =>
+            string.Equals(item.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+        if (icon is null)
+        {
+            return;
+        }
+
+        var groups = await _groupService.GetGroupsAsync();
+        // 面板后创建者在 Z 序上方：按 SortOrder 降序作为从上到下的命中顺序
+        var topToBottom = groups.OrderByDescending(group => group.SortOrder).ToList();
+        var center = new PixelPoint(icon.X + icon.Width / 2, icon.Y + icon.Height / 2);
+        var targetGroup = GroupHitTester.FindTargetGroup(topToBottom, center);
+        var existing = await _itemService.GetByFilePathAsync(filePath);
+
+        if (targetGroup is null)
+        {
+            if (existing is not null)
+            {
+                await _itemService.RemoveFromGroupAsync(filePath);
+                _logger?.Info($"图标移出分组：{icon.DisplayName}");
+            }
+
+            return;
+        }
+
+        if (existing is null || !string.Equals(existing.GroupId, targetGroup.Id, StringComparison.Ordinal))
+        {
+            await _itemService.AssignToGroupAsync(filePath, icon.DisplayName, targetGroup.Id);
+            _logger?.Info($"图标归入分组 {targetGroup.Name}：{icon.DisplayName}");
+        }
+
+        var groupItems = await _itemService.GetByGroupAsync(targetGroup.Id);
+        var iconMap = BuildIconMap(icons);
+        var orderedPaths = GroupIconGridLayout.SortPathsByPosition(
+            groupItems.Select(item =>
+            {
+                iconMap.TryGetValue(item.FilePath, out var groupIcon);
+                return (item.FilePath, X: groupIcon?.X ?? int.MaxValue, Y: groupIcon?.Y ?? int.MaxValue);
+            }));
+        await _itemService.ReorderGroupAsync(targetGroup.Id, orderedPaths);
+        await ArrangeGroupIconsCoreAsync(targetGroup, icons);
+    }
+
+    private async Task ArrangeGroupIconsCoreAsync(
+        DesktopGroup group,
+        IReadOnlyList<DesktopIconInfo> icons,
+        CancellationToken cancellationToken = default)
+    {
+        if (group.IsCollapsed)
+        {
+            return;
+        }
+
+        var items = await _itemService.GetByGroupAsync(group.Id, cancellationToken);
+        var iconMap = BuildIconMap(icons);
+        var orderedItems = items
+            .Where(item => iconMap.ContainsKey(item.FilePath))
+            .OrderBy(item => item.SortOrder)
+            .ThenBy(item => item.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (orderedItems.Count == 0)
+        {
+            return;
+        }
+
+        var monitor = _monitorService.GetMonitors().FirstOrDefault(item =>
+                          string.Equals(item.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+                      ?? _monitorService.GetMonitors().FirstOrDefault();
+        var dpiScale = monitor?.DpiScale ?? 1.0;
+        if (dpiScale <= 0)
+        {
+            dpiScale = 1.0;
+        }
+
+        var referenceIcon = orderedItems.Select(item => iconMap[item.FilePath]).FirstOrDefault();
+        var cellWidth = referenceIcon?.Width > 0 ? referenceIcon.Width : 115;
+        var cellHeight = referenceIcon?.Height > 0 ? referenceIcon.Height : 117;
+        var titleHeight = (int)Math.Round(GroupGridMetrics.TitleBarHeight * dpiScale);
+        var padding = (int)Math.Round(GroupGridMetrics.ContentPadding * dpiScale);
+        var contentLeft = group.X + padding;
+        var contentTop = group.Y + titleHeight + padding;
+        var contentRight = group.X + group.Width - padding;
+        var contentBottom = group.Y + group.Height - padding;
+
+        // 以桌面上现有图标的原生网格位置作为晶格基准（任意图标位置均与原生网格对齐）
+        var monitorIcons = icons
+            .Where(icon => string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var latticeOriginX = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.X) : 0;
+        var latticeOriginY = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.Y) : 0;
+
+        var startColumn = (int)Math.Ceiling((contentLeft - latticeOriginX) / (double)cellWidth);
+        var startRow = (int)Math.Ceiling((contentTop - latticeOriginY) / (double)cellHeight);
+        var baseX = latticeOriginX + startColumn * cellWidth;
+        var baseY = latticeOriginY + startRow * cellHeight;
+        var columns = Math.Max(1, (contentRight - baseX + 1) / cellWidth);
+        var rows = Math.Max(1, (contentBottom - baseY + 1) / cellHeight);
+
+        var groupPaths = orderedItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var occupied = new HashSet<(string MonitorId, int X, int Y)>();
+        foreach (var icon in icons)
+        {
+            if (!string.IsNullOrWhiteSpace(icon.FilePath) && !groupPaths.Contains(icon.FilePath) &&
+                string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+            {
+                occupied.Add((icon.MonitorId, icon.X, icon.Y));
+            }
+        }
+
+        var freeSlots = new List<PixelPoint>();
+        for (int row = 0; row < rows; row++)
+        {
+            for (int column = 0; column < columns; column++)
+            {
+                var x = baseX + column * cellWidth;
+                var y = baseY + row * cellHeight;
+                if (x + cellWidth > contentRight + cellWidth / 2 || y + cellHeight > contentBottom + cellHeight / 2)
+                {
+                    continue;
+                }
+
+                if (!occupied.Contains((group.MonitorId, x, y)))
+                {
+                    freeSlots.Add(new PixelPoint(x, y));
+                }
+            }
+        }
+
+        var arrangeCount = Math.Min(orderedItems.Count, freeSlots.Count);
+        if (arrangeCount < orderedItems.Count)
+        {
+            _logger?.Warn($"分组 {group.Name} 内容区可用网格不足（需要 {orderedItems.Count}，可用 {freeSlots.Count}），仅排布前 {arrangeCount} 个图标");
+        }
+
+        for (int index = 0; index < arrangeCount; index++)
+        {
+            await _iconHost.SetIconPositionAsync(orderedItems[index].FilePath, group.MonitorId, freeSlots[index], cancellationToken);
+        }
+    }
+
+    private static Dictionary<string, DesktopIconInfo> BuildIconMap(IReadOnlyList<DesktopIconInfo> icons)
+    {
+        var map = new Dictionary<string, DesktopIconInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var icon in icons)
+        {
+            if (!string.IsNullOrWhiteSpace(icon.FilePath))
+            {
+                map[icon.FilePath] = icon;
+            }
+        }
+
+        return map;
+    }
+
+    private static DesktopGroupPanel ToPanelDescriptor(DesktopGroup group) =>
+        new(
+            group.Id,
+            group.Name,
+            group.MonitorId,
+            group.X,
+            group.Y,
+            group.Width,
+            group.Height,
+            group.BackgroundColor,
+            group.Opacity,
+            group.IsCollapsed,
+            group.IsLocked);
+}
