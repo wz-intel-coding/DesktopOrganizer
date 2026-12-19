@@ -163,8 +163,8 @@ PDF 原方案第 2.3 节的托盘右键菜单结构为：
 | I-1 | `SaveAsync` 改事务 | M2 期间 | 已完成（`IAppSettingsRepository.SetManyAsync` 单事务批量写入） |
 | I-2 | 数据库连接复用 | M2 期间 | 已完成（显式启用连接池 + 批量写入共享连接与事务） |
 | I-3 | `IAppLogger` 补 Debug / Trace | M2 期间 | 已完成（`Trace` / `Debug` 补齐，`critical` 映射修正） |
-| I-4 | 填充 `Desktop.Tests` | M2 期间 | 待处理（M2 编写纯函数单测时完成） |
-| — | M2.0 五项 POC 验证并记录结论 | M2.0 | 待处理 |
+| I-4 | 填充 `Desktop.Tests` | M2 期间 | 已完成（`GroupHitTester` / `GroupIconGridLayout` / 坐标换算 13 个测试通过） |
+| — | M2.0 五项 POC 验证并记录结论 | M2.0 | 已执行：POC-1/POC-3 通过、POC-2 未通过，阻塞待决策，见 [M2_POC_RESULTS.md](M2_POC_RESULTS.md) |
 
 ## 10. 评审结论
 
