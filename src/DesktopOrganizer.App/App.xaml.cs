@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
+using DesktopOrganizer.App.Services;
 using DesktopOrganizer.App.ViewModels;
 using DesktopOrganizer.App.Views;
 using DesktopOrganizer.Core.Interfaces;
@@ -34,7 +35,10 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
     private DesktopOrganizeViewModel? _desktopOrganizeViewModel;
+    private AppearanceViewModel? _appearanceViewModel;
     private IDesktopGroupService? _groupService;
+    private IShellFileService? _shellFileService;
+    private AppThemeManager? _themeManager;
     private DesktopLayoutCoordinator? _desktopCoordinator;
     private WpfDesktopGroupPanelHost? _groupPanelHost;
     private ShellDesktopIconHost? _desktopIconHost;
@@ -162,7 +166,10 @@ public partial class App : Application
         var settingsRepository = new SqliteAppSettingsRepository(connectionFactory);
         _settingsService = new AppSettingsService(settingsRepository, _logger);
         var preferences = await _settingsService.LoadAsync();
-        _logger.Info("全局配置已加载");
+        _themeManager = new AppThemeManager();
+        _themeManager.ThemeChanged += OnThemeChanged;
+        _themeManager.Apply(preferences.Theme);
+        _logger.Info($"全局配置已加载（主题：{preferences.Theme}）");
 
         var groupRepository = new SqliteDesktopGroupRepository(connectionFactory);
         var itemRepository = new SqliteDesktopItemRepository(connectionFactory);
@@ -170,14 +177,23 @@ public partial class App : Application
         _groupService = groupService;
         var itemService = new DesktopItemService(itemRepository);
         var monitorService = new MonitorService();
+        _shellFileService = new ShellFileService(_logger);
         _desktopIconHost = new ShellDesktopIconHost(monitorService, _logger);
         _groupPanelHost = new WpfDesktopGroupPanelHost(monitorService, _logger);
+        _groupPanelHost.ApplyTheme(_themeManager.IsLightEffective);
         _groupPanelHost.ActionRequested += OnDesktopGroupActionRequested;
         _desktopCoordinator = new DesktopLayoutCoordinator(
             groupService,
             itemService,
             _desktopIconHost,
             _groupPanelHost,
+            monitorService,
+            _settingsService,
+            _logger);
+        var autoOrganizeService = new AutoOrganizeService(
+            _desktopIconHost,
+            itemService,
+            groupService,
             monitorService,
             _logger);
 
@@ -190,15 +206,23 @@ public partial class App : Application
             groupService,
             itemService,
             monitorService,
-            _desktopCoordinator)
+            _desktopCoordinator,
+            _settingsService,
+            autoOrganizeService)
         {
             RequestGroupName = PromptGroupName,
-            ConfirmDelete = ConfirmDeleteGroup
+            ConfirmDelete = ConfirmDeleteGroup,
+            ConfirmAutoOrganize = ConfirmAutoOrganize
         };
+        _appearanceViewModel = new AppearanceViewModel(
+            groupService,
+            _settingsService,
+            _desktopCoordinator,
+            ApplyTheme);
         _mainViewModel = new MainViewModel(
             _desktopOrganizeViewModel,
             new WidgetsViewModel(),
-            new AppearanceViewModel(),
+            _appearanceViewModel,
             new GeneralSettingsViewModel(() => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击通用设置中的退出软件")));
         _mainWindow = new MainWindow { DataContext = _mainViewModel };
         ApplyWindowPlacement(_mainWindow, _configurationService.Current.MainWindow);
@@ -260,6 +284,27 @@ public partial class App : Application
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
             MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
+
+    private bool ConfirmAutoOrganize(AutoOrganizePreview preview)
+    {
+        var dialog = new AutoOrganizePreviewDialog(preview);
+        if (_mainWindow is { IsVisible: true })
+        {
+            dialog.Owner = _mainWindow;
+        }
+
+        return dialog.ShowDialog() == true;
+    }
+
+    private void ApplyTheme(AppTheme theme)
+    {
+        _themeManager?.Apply(theme);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        _groupPanelHost?.ApplyTheme(_themeManager?.IsLightEffective ?? false);
     }
 
     /// <summary>桌面分组标题栏右键菜单操作（M3.1）：重命名 / 折叠展开 / 锁定解锁 / 删除。</summary>

@@ -39,6 +39,7 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
     private readonly DispatcherTimer _shellWatchTimer;
     private readonly Dictionary<string, PanelEntry> _panels = new(StringComparer.Ordinal);
     private IntPtr _defView;
+    private bool _lightTheme;
     private bool _disposed;
 
     public event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested;
@@ -58,6 +59,32 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         };
         _shellWatchTimer.Tick += OnShellWatchTick;
         _shellWatchTimer.Start();
+    }
+
+    /// <summary>M3.4：切换面板边框配色（深色 / 浅色主题）并重建现有面板以立即生效。</summary>
+    public void ApplyTheme(bool lightTheme)
+    {
+        if (_lightTheme == lightTheme)
+        {
+            return;
+        }
+
+        _lightTheme = lightTheme;
+        RunOnUiThreadAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (var entry in _panels.Values)
+            {
+                if (entry.Source is not null)
+                {
+                    RecreatePanel(entry);
+                }
+            }
+        });
     }
 
     public Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default)
@@ -227,7 +254,8 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         var background = ParseColor(descriptor.BackgroundColor, Color.FromRgb(0x1F, 0x2A, 0x37));
         var backgroundBrush = new SolidColorBrush(background);
         backgroundBrush.Freeze();
-        var borderBrush = new SolidColorBrush(Color.FromRgb(0x4E, 0xA1, 0xFF));
+        var borderBrush = new SolidColorBrush(
+            _lightTheme ? Color.FromRgb(0x25, 0x63, 0xEB) : Color.FromRgb(0x4E, 0xA1, 0xFF));
         borderBrush.Freeze();
         var foregroundBrush = new SolidColorBrush(GetContrastingForeground(background));
         foregroundBrush.Freeze();

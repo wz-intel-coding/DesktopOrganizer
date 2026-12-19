@@ -946,11 +946,11 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `IDesktopGroupService` | `DesktopGroupService`（已实现） | `Core/Services` | M2 / M3 |
 | `IDesktopItemService` | `DesktopItemService`（已实现） | `Core/Services` | M2 / M3 |
 | 首次启动默认分组 | `DefaultGroupInitializer`（M3.1 已实现：4 个默认分组 + `defaultGroupsInitialized` 标记） | `Core/Services` | M3 |
-| `IAutoOrganizeService` | `AutoOrganizeService` | `Core/Services` | M3 |
+| `IAutoOrganizeService` | `AutoOrganizeService`（M3.6 已实现：预览 / 确认归类） | `Core/Services` | M3 |
 | `ILayoutService` | `LayoutService`（M2 采用即时写库 + 会话标记，统一布局保存接口在 M4 组件加入后实现） | `Core/Services` | M4 / M5 |
 | 纯规则 | `DesktopItemClassifier`、`GroupHitTester`、`GroupIconGridLayout`、`DesktopFreeSlotFinder`（M3.3 折叠自由区落点）、`GroupNameValidator`、`GroupGridMetrics` | `Core/Services` | M2 / M3 |
 | `IDesktopIconHost` | `ShellDesktopIconHost`（已实现核心） | `Desktop/ShellIntegration` | M2 |
-| `IShellFileService` | `ShellFileService` | `Desktop/ShellIntegration` | M3 |
+| `IShellFileService` | `ShellFileService`（M3.7 已实现：打开 / 定位 / 重命名 / 删除到回收站） | `Desktop/ShellIntegration` | M3 |
 | `IDesktopGroupPanelHost` | `WpfDesktopGroupPanelHost`（A′ 镂空覆盖层，已实现核心；M3.1 标题栏右键菜单；M3.2 标题栏拖动 / 边缘缩放 / 锁定禁止） | `Desktop/DesktopHost` | M2 / M3 |
 | 分组面板 / 图标同步 | `DesktopLayoutCoordinator`（已实现 M2.3–M2.5 核心、M3.1 分组生命周期操作、M3.2 位置尺寸持久化与重排、M3.3 D-9 折叠释放 / 展开收回） | `Desktop/DesktopGroups`、`Desktop/DesktopItems` | M2 / M3 |
 | `IDesktopFileMonitor` | `DesktopFileMonitor` | `Infrastructure/Windows` | M2 |

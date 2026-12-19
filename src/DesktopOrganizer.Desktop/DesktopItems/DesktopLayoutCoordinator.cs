@@ -16,9 +16,11 @@ public sealed class DesktopLayoutCoordinator : IDisposable
     private readonly IDesktopIconHost _iconHost;
     private readonly IDesktopGroupPanelHost _panelHost;
     private readonly IMonitorService _monitorService;
+    private readonly IAppSettingsService _settingsService;
     private readonly IAppLogger? _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateTime _lastReloadUtc = DateTime.MinValue;
+    private bool _groupsVisible = true;
     private bool _disposed;
 
     public DesktopLayoutCoordinator(
@@ -27,6 +29,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         IDesktopIconHost iconHost,
         IDesktopGroupPanelHost panelHost,
         IMonitorService monitorService,
+        IAppSettingsService settingsService,
         IAppLogger? logger = null)
     {
         _groupService = groupService ?? throw new ArgumentNullException(nameof(groupService));
@@ -34,6 +37,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         _iconHost = iconHost ?? throw new ArgumentNullException(nameof(iconHost));
         _panelHost = panelHost ?? throw new ArgumentNullException(nameof(panelHost));
         _monitorService = monitorService ?? throw new ArgumentNullException(nameof(monitorService));
+        _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _logger = logger;
 
         _iconHost.IconsChanged += OnIconsChanged;
@@ -44,8 +48,8 @@ public sealed class DesktopLayoutCoordinator : IDisposable
     public Task InitializeAsync(CancellationToken cancellationToken = default) =>
         ReloadAndApplyAsync(cancellationToken);
 
-    /// <summary>加载分组与归属记录，显示 / 更新全部分组面板，并对齐展开分组的图标排布。</summary>
-    public async Task ReloadAndApplyAsync(CancellationToken cancellationToken = default)
+    /// <summary>加载分组与归属记录，显示 / 更新全部分组面板，并对齐展开分组的图标排布（groupsVisible=false 时只隐藏不排布）。</summary>
+    public async Task ReloadAndApplyAsync(CancellationToken cancellationToken = default, bool force = false)
     {
         if (_disposed)
         {
@@ -55,7 +59,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (_disposed || (DateTime.UtcNow - _lastReloadUtc).TotalMilliseconds < 300)
+            if (_disposed || (!force && (DateTime.UtcNow - _lastReloadUtc).TotalMilliseconds < 300))
             {
                 return;
             }
@@ -67,6 +71,9 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 // 桌面 Shell 暂不可用（如 Explorer 重启中间态）：不做对账，避免误删归属记录
                 return;
             }
+
+            var preferences = await _settingsService.LoadAsync(cancellationToken);
+            _groupsVisible = preferences.GroupsVisible;
 
             var iconsByPath = BuildIconMap(icons);
             var groupIds = groups.Select(group => group.Id).ToHashSet(StringComparer.Ordinal);
@@ -92,18 +99,24 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 }
             }
 
-            // 重建面板：先隐藏再按当前分组显示
+            // 重建面板：先隐藏再按当前分组显示（groupsVisible=false 时保持全部隐藏）
             await _panelHost.HideAllPanelsAsync(cancellationToken);
-            foreach (var group in groups)
+            if (_groupsVisible)
             {
-                await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+                foreach (var group in groups)
+                {
+                    await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+                }
             }
 
-            // 展开分组按 SortOrder 重新排布图标（折叠分组图标保持在桌面自由区）
+            // 展开分组按 SortOrder 重新排布图标（折叠分组图标保持在桌面自由区；隐藏全部分组时不移动图标）
             icons = await _iconHost.GetIconsAsync(cancellationToken);
-            foreach (var group in groups.Where(group => !group.IsCollapsed))
+            if (_groupsVisible)
             {
-                await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                foreach (var group in groups.Where(group => !group.IsCollapsed))
+                {
+                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                }
             }
 
             _lastReloadUtc = DateTime.UtcNow;
@@ -164,7 +177,11 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         try
         {
             group = await _groupService.CreateGroupAsync(name, monitorId, bounds, cancellationToken);
-            await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+            if (_groupsVisible)
+            {
+                await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+            }
+
             _logger?.Info($"已创建分组：{group.Name}");
         }
         finally
@@ -256,7 +273,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         {
             await _groupService.SetCollapsedAsync(groupId, collapsed, cancellationToken);
             var group = await RefreshPanelCoreAsync(groupId, cancellationToken);
-            if (group is not null)
+            if (group is not null && _groupsVisible)
             {
                 if (group.IsCollapsed)
                 {
@@ -279,11 +296,100 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         GroupsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>M3.5：隐藏 / 显示全部分组（隐藏时组内图标移回桌面自由区并保留归属；显示时重新显示面板并排布；持久化到 groupsVisible）。</summary>
+    public async Task SetAllGroupsVisibleAsync(bool visible, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            await _groupService.SetAllVisibleAsync(visible, cancellationToken);
+            _groupsVisible = visible;
+            if (!visible)
+            {
+                var groups = await _groupService.GetGroupsAsync(cancellationToken);
+                foreach (var group in groups)
+                {
+                    // 面板将全部隐藏，释放图标时无需再避开分组面板区域
+                    await ReleaseGroupIconsToFreeAreaCoreAsync(group, cancellationToken, excludePanels: false);
+                }
+
+                await _panelHost.HideAllPanelsAsync(cancellationToken);
+                _logger?.Info("已隐藏全部分组：组内图标移回桌面自由区，归属记录保留");
+            }
+            else
+            {
+                var groups = await _groupService.GetGroupsAsync(cancellationToken);
+                foreach (var group in groups)
+                {
+                    await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+                }
+
+                var icons = await _iconHost.GetIconsAsync(cancellationToken);
+                foreach (var group in groups.Where(item => !item.IsCollapsed))
+                {
+                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                }
+
+                _logger?.Info("已显示全部分组并按归属排布图标");
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>M3.4：更新分组标题栏颜色（Opacity 字段保留不变，不在 UI 暴露）并即时刷新面板。</summary>
+    public async Task SetAppearanceAsync(string groupId, string backgroundColor, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var existing = (await _groupService.GetGroupsAsync(cancellationToken))
+                .FirstOrDefault(item => string.Equals(item.Id, groupId, StringComparison.Ordinal));
+            if (existing is null)
+            {
+                return;
+            }
+
+            await _groupService.SetAppearanceAsync(groupId, backgroundColor, existing.Opacity, cancellationToken);
+            await RefreshPanelCoreAsync(groupId, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private async Task<DesktopGroup?> RefreshPanelCoreAsync(string groupId, CancellationToken cancellationToken)
     {
         var group = (await _groupService.GetGroupsAsync(cancellationToken))
             .FirstOrDefault(item => string.Equals(item.Id, groupId, StringComparison.Ordinal));
-        if (group is not null)
+        if (group is not null && _groupsVisible)
         {
             await _panelHost.UpdatePanelAsync(ToPanelDescriptor(group), cancellationToken);
         }
@@ -585,7 +691,10 @@ public sealed class DesktopLayoutCoordinator : IDisposable
     /// D-9：折叠分组时按 SortOrder 将组内图标依次移回所属显示器工作区的空闲网格槽位，
     /// 槽位排除其他图标已占用的位置与各分组面板区域（冲突时优先保留用户位置），归属记录保持不变。
     /// </summary>
-    private async Task ReleaseGroupIconsToFreeAreaCoreAsync(DesktopGroup group, CancellationToken cancellationToken)
+    private async Task ReleaseGroupIconsToFreeAreaCoreAsync(
+        DesktopGroup group,
+        CancellationToken cancellationToken,
+        bool excludePanels = true)
     {
         var icons = await _iconHost.GetIconsAsync(cancellationToken);
         if (icons.Count == 0)
@@ -638,27 +747,30 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
 
         // 避开所有分组面板区域（其他分组使用完整显示区域，本组使用折叠后的标题栏区域），避免释放的图标落入分组面板下方
-        var groups = await _groupService.GetGroupsAsync(cancellationToken);
-        var titleHeightPx = (int)Math.Round(GroupGridMetrics.TitleBarHeight * dpiScale);
         var excludedRects = new List<PixelRect>();
-        foreach (var other in groups)
+        var titleHeightPx = (int)Math.Round(GroupGridMetrics.TitleBarHeight * dpiScale);
+        if (excludePanels)
         {
-            if (!string.Equals(other.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+            var groups = await _groupService.GetGroupsAsync(cancellationToken);
+            foreach (var other in groups)
             {
-                continue;
-            }
+                if (!string.Equals(other.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-            if (string.Equals(other.Id, group.Id, StringComparison.Ordinal))
-            {
-                excludedRects.Add(new PixelRect(other.X, other.Y, other.Width, titleHeightPx));
-            }
-            else
-            {
-                excludedRects.Add(new PixelRect(
-                    other.X,
-                    other.Y,
-                    other.Width,
-                    other.IsCollapsed ? titleHeightPx : other.Height));
+                if (string.Equals(other.Id, group.Id, StringComparison.Ordinal))
+                {
+                    excludedRects.Add(new PixelRect(other.X, other.Y, other.Width, titleHeightPx));
+                }
+                else
+                {
+                    excludedRects.Add(new PixelRect(
+                        other.X,
+                        other.Y,
+                        other.Width,
+                        other.IsCollapsed ? titleHeightPx : other.Height));
+                }
             }
         }
 

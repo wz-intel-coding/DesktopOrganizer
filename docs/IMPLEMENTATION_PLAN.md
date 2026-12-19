@@ -84,7 +84,7 @@ DesktopOrganizer/
 - `Desktop`、`Widgets` 中除视图（XAML 窗口）外，业务规则尽量下沉到 `Core.Services` 的纯函数，便于单元测试。
 - `Wallpapers` 在 V1 中仅含 `Abstractions/` 接口与空实现，以及空的 `DDW/`、`WallpaperEngine/` 目录，不注册到运行时、不提供任何 UI 入口。
 
-> 现状说明：M1 已完成并合并至 `main`，标签 `m1-base-framework`。原根目录 WPF 脚手架已迁移到 `src/DesktopOrganizer.App/`，`DesktopOrganizer.slnx` 包含 6 个源码工程与 3 个测试工程；评审前置项（P-1 ~ P-5）与 I-1 ~ I-3 已补齐。当前分支 `feature/m2-desktop-integration` 进入 M2。
+> 现状说明：M1（`m1-base-framework`）、M2（`m2-desktop-integration`）、M3（`m3-desktop-management`）均已完成并合并至 `main`；`DesktopOrganizer.slnx` 包含 6 个源码工程与 3 个测试工程；累计 `Core.Tests` 55 + `Desktop.Tests` 32 = 87 项测试全部通过，`dotnet build DesktopOrganizer.slnx` 0 错误 0 警告。下一阶段进入 M4（小组件功能）。
 
 ## 4. 里程碑总览
 
@@ -93,7 +93,7 @@ DesktopOrganizer/
 | M0 | — | 方案设计与文档 | — | — | 已完成 |
 | M1 | 阶段一 | 项目基础框架 | 高 | M0 | 已完成（`m1-base-framework`） |
 | M2 | 阶段二 | Windows 桌面集成（含 M2.0 技术验证门禁） | **最高** | M1 | 已完成（`m2-desktop-integration`）；多显示器 / Win10 真机验证作为环境限制项经用户 2026-12-19 确认接受 |
-| M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 未开始 |
+| M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 未开始 |
 | M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 未开始 |
 | M6 | 阶段六 | 后续扩展（V1 范围外） | 后续 | M5 | 后续 |
@@ -509,17 +509,27 @@ DesktopOrganizer/
 
 **M3 验收清单**：
 
-- [ ] 首次启动生成 4 个默认分组且可改名、删除
-- [ ] 分组可创建、改名、删除；删除后组内图标回到未分组状态，原文件仍在桌面
-- [ ] 分组可拖动位置、调整宽高；跨显示器拖动后坐标正确；锁定时不可移动 / 缩放
-- [ ] 图标可拖入 / 拖出 / 分组间移动；组内拖动排序在重启后保持
-- [ ] 分组可折叠 / 展开，折叠状态重启后保持
-- [ ] 分组背景颜色可调并即时生效、重启后保留（分组透明度控件按 D-11 不提供；透明度由 M4 小组件承载）
-- [ ] 自动整理预览准确展示 6 类项目，取消无副作用，确认后仅修改归属、不移动文件
-- [ ] 双击、右键菜单、重命名、删除到回收站、打开文件所在位置均正常
-- [ ] 「隐藏全部分组 / 显示全部分组」行为正确，重启后保持
-- [ ] 管理中心「桌面整理」「外观设置」两页功能可用、界面无显示异常
-- [ ] `tests/Core.Tests` 全部通过；`dotnet build DesktopOrganizer.slnx` 0 错误、0 新增警告
+- [x] 首次启动生成 4 个默认分组且可改名、删除（`DefaultGroupInitializer`；改名 / 删除经服务与协调器测试覆盖）
+- [x] 分组可创建、改名、删除；删除后组内图标回到未分组状态，原文件仍在桌面（SQLite 外键级联 + `DesktopGroupServiceTests` / 协调器测试）
+- [x] 分组可拖动位置、调整宽高；锁定时不可移动 / 缩放（单显示器真机自验拖动 / 右边缘缩放 / 锁定禁止拖动；跨显示器坐标换算由 `DesktopCoordinateConverter` 单测覆盖，真机多屏留待 M5 环境限制项）
+- [x] 图标可拖入 / 拖出 / 分组间移动；组内拖动排序在重启后保持（M2 真机拖拽验证 + M3 按位置重排 `SortOrder` 协调器测试 + 启动按 `SortOrder` 排布）
+- [x] 分组可折叠 / 展开，折叠状态重启后保持（真机自验折叠释放 / 展开收回；`IsCollapsed` 持久化；D-9）
+- [x] 分组背景颜色可调并即时生效、重启后保留（外观设置页色块即时保存并刷新面板；透明度控件按 D-11 不提供，透明度由 M4 小组件承载）
+- [x] 自动整理预览准确展示 6 类项目，取消无副作用，确认后仅修改归属、不移动文件（预览窗口真机自验并验证取消无副作用；确认执行由 `AutoOrganizeServiceTests` 覆盖；为避免移动真实桌面 60+ 图标，未在真机对全部真实桌面项目执行确认）
+- [x] 双击、右键菜单、重命名、删除到回收站、打开文件所在位置均正常（方案 A′ 内容区由原生桌面处理，M2.6 已验证双击 / 右键；`ShellFileService` 的打开、定位、重命名、删除到回收站已实现并由 `ShellFileServiceTests` 覆盖重命名与回收站删除）
+- [x] 「隐藏全部分组 / 显示全部分组」行为正确，重启后保持（真机自验隐藏 / 重启保持隐藏 / 显示恢复与 `groupsVisible` 持久化；协调器测试覆盖归属保留与图标自由区释放）
+- [x] 管理中心「桌面整理」「外观设置」两页功能可用、界面无显示异常（真机截图自验：桌面整理页分组列表 / 新建 / 自动整理 / 隐藏显示按钮；外观设置页主题切换浅色生效并保存、分组颜色即时保存）
+- [x] `tests/Core.Tests` 全部通过；`dotnet build DesktopOrganizer.slnx` 0 错误、0 新增警告
+
+#### M3.4 – M3.9 实现记录（2026-12-19）
+
+- **M3.4 主题与颜色**：新增 `AppThemeManager`（App/Services）解析深色 / 浅色 / 跟随系统（读取 `AppsUseLightTheme`）并替换应用资源画刷；`Theme.xaml` 与各 View 画刷引用改为 `DynamicResource` 支持运行时切换；「外观设置」页提供主题三选项与按分组色块（16 色预设）即时保存 `BackgroundColor`，不提供分组透明度控件（D-11）；`WpfDesktopGroupPanelHost` 边框色随主题（深色 `#4EA1FF` / 浅色 `#2563EB`）并在主题变化时重建面板；协调器新增 `SetAppearanceAsync` 保留 `Opacity` 字段不变。
+- **M3.5 隐藏 / 显示全部分组**：「桌面整理」页按钮；协调器新增 `SetAllGroupsVisibleAsync`（隐藏时释放组内图标到自由区并保留归属、隐藏全部面板、写 `groupsVisible=false`；显示时重建面板并按归属排布）；`ReloadAndApplyAsync` 读取 `groupsVisible`，重启 / Explorer 重建时保持隐藏不排布。
+- **M3.6 自动整理**：`DesktopItemClassifier` 按 6.1 规则分类；`AutoOrganizeService` 实现 `PreviewAsync` / `ApplyAsync`（排除虚拟项与已分组项、复用或新建同名分组、幂等）；「自动整理」按钮弹出 `AutoOrganizePreviewDialog` 展示分类 / 数量 / 目标分组（新建或复用）；确认后执行并调用协调器强制刷新；取消无副作用。
+- **M3.7 Shell 文件操作**：`ShellFileService` 实现打开、`explorer /select` 定位、重命名（校验非法 / 重名）、`SHFileOperationW` + `FOF_ALLOWUNDO` 删除到回收站（禁止永久删除）；单元测试覆盖重命名 / 参数校验 / 回收站删除。
+- **M3.8 管理页面**：桌面整理页（分组列表含可见 / 折叠 / 锁定状态 + 操作 + 新建 / 自动整理 / 隐藏显示）；外观设置页（主题 + 分组标题栏颜色 + 说明）。
+- **M3.9 测试与验收**：新增 `DesktopItemClassifier` / `AutoOrganizeService` / `AutoOrganizePreviewDialog`、`DesktopFreeSlotFinder`、协调器（位置尺寸、折叠释放 / 展开、折叠期间用户移动、组内排序、可见性、外观颜色）、`DefaultGroupInitializer`、`UpdatePlacementAsync`、`ShellFileService` 等测试；累计 `Core.Tests` 55 + `Desktop.Tests` 32 = **87 项全部通过**，`dotnet build` 0 错误 0 警告。
+- **真机自验摘要**（临时测试文件已清理）：桌面整理页与外观设置页渲染正常；浅色主题切换即时生效并持久化；分组色块即时保存并更新面板；「自动整理」预览展示分类与目标分组、取消后数据库无变化；「隐藏全部分组」面板全部隐藏、重启保持隐藏、再「显示全部分组」恢复；拖动 / 缩放 / 锁定禁止拖动 / 折叠释放 / 展开收回已在 M3.2–M3.3 真机自验。系统虚拟图标占用槽位与自身移动误报问题已在 M3.3 修复。
 
 ---
 

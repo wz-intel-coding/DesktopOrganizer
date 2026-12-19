@@ -123,6 +123,10 @@ public sealed class DesktopLayoutCoordinatorTests
         Assert.True(harness.PanelHost.Panels[group.Id].IsLocked);
         Assert.True((await harness.GroupRepository.GetByIdAsync(group.Id))!.IsLocked);
 
+        await harness.Coordinator.SetAppearanceAsync(group.Id, "#243447");
+        Assert.Equal("#243447", harness.PanelHost.Panels[group.Id].BackgroundColor);
+        Assert.Equal(0.60, (await harness.GroupRepository.GetByIdAsync(group.Id))!.Opacity, 3);
+
         await harness.Coordinator.SetCollapsedAsync(group.Id, true);
         Assert.True(harness.PanelHost.Panels[group.Id].IsCollapsed);
         await harness.Coordinator.SetCollapsedAsync(group.Id, false);
@@ -250,6 +254,36 @@ public sealed class DesktopLayoutCoordinatorTests
         Assert.Equal((1415, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
     }
 
+    [Fact]
+    public async Task SetAllGroupsVisible_HidesPanels_MovesIconsToFreeArea_AndShowRestores()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Single(harness.PanelHost.Panels);
+
+        await harness.Coordinator.SetAllGroupsVisibleAsync(false);
+
+        // M3.5 隐藏全部分组：面板隐藏、归属保留、图标移回自由区
+        Assert.Empty(harness.PanelHost.Panels);
+        Assert.False(harness.Settings.Preferences.GroupsVisible);
+        Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\a.txt"));
+        Assert.Equal((35, 2), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // 重启 / Explorer 重建（Reload）时按 groupsVisible=false 保持隐藏，不把图标拉回组内
+        await harness.Coordinator.ReloadAndApplyAsync(force: true);
+        Assert.Empty(harness.PanelHost.Panels);
+        Assert.Equal((35, 2), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        await harness.Coordinator.SetAllGroupsVisibleAsync(true);
+        Assert.Single(harness.PanelHost.Panels);
+        Assert.True(harness.Settings.Preferences.GroupsVisible);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         for (int i = 0; i < 100; i++)
@@ -282,7 +316,14 @@ public sealed class DesktopLayoutCoordinatorTests
         {
             GroupService = new DesktopGroupService(GroupRepository, Settings, Logger);
             ItemService = new DesktopItemService(ItemRepository);
-            Coordinator = new DesktopLayoutCoordinator(GroupService, ItemService, IconHost, PanelHost, MonitorService, Logger);
+            Coordinator = new DesktopLayoutCoordinator(
+                GroupService,
+                ItemService,
+                IconHost,
+                PanelHost,
+                MonitorService,
+                Settings,
+                Logger);
         }
 
         public DesktopGroup AddGroup(
@@ -403,14 +444,14 @@ public sealed class DesktopLayoutCoordinatorTests
 
     private sealed class FakeAppSettingsService : IAppSettingsService
     {
-        private AppPreferences _preferences = new();
+        public AppPreferences Preferences { get; set; } = new();
 
         public Task<AppPreferences> LoadAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(_preferences);
+            Task.FromResult(Preferences);
 
         public Task SaveAsync(AppPreferences preferences, CancellationToken cancellationToken = default)
         {
-            _preferences = preferences;
+            Preferences = preferences;
             return Task.CompletedTask;
         }
     }

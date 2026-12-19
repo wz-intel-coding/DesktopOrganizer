@@ -21,7 +21,7 @@
                     <ItemsControl ItemsSource="{Binding PlannedFeatures}"
                                   ItemTemplate="{StaticResource FeatureItemTemplate}"
                                   Margin="0,10,0,0" />
-                    <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,16,0,12" />
+                    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,16,0,12" />
                     <TextBlock Text="{Binding PlaceholderNote}" Style="{StaticResource MutedTextStyle}" />
                 </StackPanel>
             </Border>

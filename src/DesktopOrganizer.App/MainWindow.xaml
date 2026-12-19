@@ -12,8 +12,8 @@
         MinWidth="820"
         MinHeight="540"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource WindowBackgroundBrush}"
-        Foreground="{StaticResource TextPrimaryBrush}"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
@@ -25,29 +25,29 @@
 
         <!-- 左侧导航 -->
         <Border Grid.Column="0"
-                Background="{StaticResource NavigationBackgroundBrush}"
-                BorderBrush="{StaticResource CardBorderBrush}"
+                Background="{DynamicResource NavigationBackgroundBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="0,0,1,0">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Margin="20,24,20,22">
                     <TextBlock Text="Desktop Organizer"
                                FontSize="15"
                                FontWeight="SemiBold"
-                               Foreground="{StaticResource TextPrimaryBrush}" />
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
                     <TextBlock Text="轻量级 Windows 桌面整理工具"
                                FontSize="11"
-                               Foreground="{StaticResource TextMutedBrush}"
+                               Foreground="{DynamicResource TextMutedBrush}"
                                Margin="0,6,0,0"
                                TextWrapping="Wrap" />
                 </StackPanel>
 
                 <Border DockPanel.Dock="Bottom"
-                        BorderBrush="{StaticResource DividerBrush}"
+                        BorderBrush="{DynamicResource DividerBrush}"
                         BorderThickness="0,1,0,0"
                         Padding="20,14">
                     <TextBlock Text="{Binding VersionText}"
                                FontSize="11"
-                               Foreground="{StaticResource TextMutedBrush}" />
+                               Foreground="{DynamicResource TextMutedBrush}" />
                 </Border>
 
                 <ListBox ItemsSource="{Binding NavigationItems}"
