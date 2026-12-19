@@ -73,7 +73,7 @@ DesktopOrganizer/
 | `DesktopOrganizer.Widgets` | `net10.0-windows`（`UseWPF`） | 数字时钟、模拟时钟、桌面日历、组件宿主与管理 | Core |
 | `DesktopOrganizer.Infrastructure` | `net10.0-windows` | SQLite 数据库、JSON 配置、日志、Windows 系统能力（单实例、托盘、文件监控、显示器、开机启动） | Core |
 | `DesktopOrganizer.Wallpapers` | `net10.0` | 未来壁纸扩展：**V1 只建立接口和空实现** | Core |
-| `tests/Core.Tests` | `net10.0-windows` | Core 领域规则与服务单元测试 | Core |
+| `tests/Core.Tests` | `net10.0-windows` | Core 领域规则与服务、数据访问与配置单元测试 | Core、Infrastructure |
 | `tests/Desktop.Tests` | `net10.0-windows` | 桌面布局、坐标换算、同步逻辑单元测试 | Core、Desktop |
 | `tests/Widgets.Tests` | `net10.0-windows` | 日历网格、时钟格式、组件配置单元测试 | Core、Widgets |
 
@@ -84,14 +84,14 @@ DesktopOrganizer/
 - `Desktop`、`Widgets` 中除视图（XAML 窗口）外，业务规则尽量下沉到 `Core.Services` 的纯函数，便于单元测试。
 - `Wallpapers` 在 V1 中仅含 `Abstractions/` 接口与空实现，以及空的 `DDW/`、`WallpaperEngine/` 目录，不注册到运行时、不提供任何 UI 入口。
 
-> 现状说明：仓库当前只有 Visual Studio 生成的根目录 WPF 脚手架（`DesktopOrganizer.csproj`、`App.xaml`、`MainWindow.xaml` 等）。M1.1 会将其迁移到 `src/DesktopOrganizer.App/`，删除根目录旧文件并更新 `DesktopOrganizer.slnx`。在 M1 开始前不进行任何代码改动。
+> 现状说明：M1 已完成并合并至 `main`，标签 `m1-base-framework`。原根目录 WPF 脚手架已迁移到 `src/DesktopOrganizer.App/`，`DesktopOrganizer.slnx` 包含 6 个源码工程与 3 个测试工程；评审前置项（P-1 ~ P-5）与 I-1 ~ I-3 已补齐。当前分支 `feature/m2-desktop-integration` 进入 M2。
 
 ## 4. 里程碑总览
 
 | 里程碑 | 对应原方案阶段 | 名称 | 优先级 | 前置里程碑 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | M0 | — | 方案设计与文档 | — | — | 已完成 |
-| M1 | 阶段一 | 项目基础框架 | 高 | M0 | 未开始 |
+| M1 | 阶段一 | 项目基础框架 | 高 | M0 | 已完成（`m1-base-framework`） |
 | M2 | 阶段二 | Windows 桌面集成（含 M2.0 技术验证门禁） | **最高** | M1 | 未开始 |
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 未开始 |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 未开始 |
@@ -204,6 +204,47 @@ DesktopOrganizer/
 - [ ] 点击托盘「退出软件」后进程完全退出，托盘图标消失
 - [ ] 日志文件正常记录启动、配置、退出等信息
 - [ ] 托盘右键菜单 7 项完整且顺序一致
+
+#### M1 实现落点与自测记录（2026-12-19，分支 `feature/m1-foundation`）
+
+实现落点：
+
+- `src/DesktopOrganizer.App/`：`App.xaml.cs` 组合根与生命周期、`MainWindow.xaml`、`Views/` 4 个占位页面、`ViewModels/`（MVVM + CommunityToolkit.Mvvm）、`Styles/Theme.xaml`（深色技术感主题）、`app.manifest`（PerMonitorV2、`asInvoker`）、`AppInfo.cs`（版本 `0.1.0`）。
+- `src/DesktopOrganizer.Core/`：`Models/`、`Interfaces/`（接口与 [INTERFACES.md](INTERFACES.md) 一致）、`Services/AppSettingsService.cs` 与 `AppSettingsKeys.cs`。
+- `src/DesktopOrganizer.Infrastructure/`：
+  - `Database/`：`SqliteConnectionFactory`、`SqliteDatabaseInitializer`（4 张表、`user_version = 1`）、4 个 SQLite 仓储；
+  - `Configuration/`：`AppPaths`、`JsonAppConfigurationService`（缺失生成默认、损坏备份到 `cache/` 并回退）；
+  - `Logging/`：`FileLogger`（按天滚动、保留天数清理、级别过滤）；
+  - `Windows/`：`MutexSingleInstanceService`（命名互斥量 + 命名管道激活）、`ShellTrayService`（Win32 `Shell_NotifyIcon` + 隐藏消息窗口 + 原生右键菜单）。
+- `src/DesktopOrganizer.Wallpapers/`：`Abstractions/IWallpaperProvider.cs`、`NullWallpaperProvider`（空实现，V1 不启用）。
+- `src/DesktopOrganizer.Desktop/`、`src/DesktopOrganizer.Widgets/`：按规划目录建立空目录（`.gitkeep`），待 M2 / M4 实现。
+- `tests/Core.Tests/`：数据库初始化、仓储 CRUD / 外键级联 / 路径大小写、`AppSettings` 读写与非法值回退、`config.json` 读写 / 损坏回退、文件日志、会话标记等 26 个单元测试。
+
+评审问题修复（依据 [M1_REVIEW.md](M1_REVIEW.md)，2026-12-19 在合并前补齐）：
+
+- P-1：`App.xaml.cs` 注册 `DispatcherUnhandledException`、`AppDomain.UnhandledException`、`TaskScheduler.UnobservedTaskException`；致命异常按「写日志 → 尽力恢复原生桌面状态 → 释放托盘与单实例锁 → 退出」处理，且不删除 `session.lock`。
+- P-2：新增 `ISessionMarkerService` / `FileSessionMarkerService`，启动获取单实例后检测并写入 `cache/session.lock`（JSON：`processId`、`startedAt`），正常退出删除；下次启动检测到残留时记录警告并输出上次会话信息。
+- P-3：合并 `feature/m1-foundation` → `main` 并打标签 `m1-base-framework`。
+- P-4：新增根目录 `global.json` 锁定 SDK `11.0.101`（`rollForward: latestFeature`）；README 开发环境同步说明。
+- P-5：`.screenshots/`、`.workbuddy/` 加入 `.gitignore`。
+- I-1：`IAppSettingsRepository` 增加 `SetManyAsync`，`AppSettingsService` 的整体保存与默认值纠正改为单事务批量写入。
+- I-2：SQLite 连接明确启用内置连接池（`Pooling = true`），批量写入共享同一连接与事务。
+- I-3：`IAppLogger` 补齐 `Trace` / `Debug`，`FileLogger` 实现对应输出；`critical` 日志级别映射到 Error 门槛，避免屏蔽错误日志。
+- I-4：`tests/Desktop.Tests` 将在 M2 中填充纯函数单元测试（`GroupHitTester`、`GroupIconGridLayout`、坐标换算）。
+
+自测结果：
+
+- `dotnet build DesktopOrganizer.slnx`：0 错误、0 警告。
+- `dotnet test tests/Core.Tests/Core.Tests.csproj`：20 个测试全部通过。
+- 运行自测（Windows 11、150% DPI）：
+  - 首次启动自动创建 `%AppData%\DesktopOrganizer\` 下目录与文件，写入 `desktop.db`（`user_version = 1`、4 张表、7 个默认配置键）与默认 `config.json`；
+  - 主管理窗口显示正常，4 个导航页切换正常、界面无显示异常（已逐页截图检查）；
+  - 关闭主窗口后进程存活、窗口隐藏；托盘消息窗口与托盘图标注册成功；
+  - 第二次启动时新进程发送激活请求后退出，原进程窗口重新显示（进程数保持 1）；
+  - 托盘右键菜单 7 项顺序与文案正确，含分隔线；「锁定桌面布局」勾选状态与 `AppSettings.layoutLocked` 同步；托盘「打开管理中心」可恢复隐藏窗口；托盘「退出软件」进程完全退出；
+  - 通过通用设置页「退出软件」退出时保存窗口位置与大小，下次启动按保存的位置 / 大小恢复；
+  - 日志正常记录启动、配置加载、托盘注册、窗口隐藏 / 显示、退出等事件。
+- 已知说明：M1 托盘图标使用系统默认应用程序图标，待 M5 制作安装包时替换为正式应用图标；「显示 / 隐藏全部桌面组件」菜单项在 M1 为空操作占位，M4 接入组件管理器。
 
 ---
 
@@ -532,6 +573,8 @@ DesktopOrganizer/
 3. 注册全局未处理异常捕获（`DispatcherUnhandledException`、`AppDomain.UnhandledException`、`TaskScheduler.UnobservedTaskException`）：写入日志 → 尽力恢复原生桌面可见状态（确保图标未被隐藏、面板窗口关闭）→ 释放单实例锁 → 提示用户并退出。
 4. 验证：强制结束进程、在拖拽 / 折叠 / 隐藏操作过程中结束进程，重启软件与原生桌面均正常。
 
+> 前置说明：全局异常捕获与 `session.lock` 会话标记已作为 M2 前置项在 M1 补齐（评审 P-1 / P-2）；M5.3 在此基础上补齐桌面层恢复动作（由桌面层注册恢复原生图标可见性与面板状态）并完成强制结束进程回归验证。
+
 #### M5.4 低资源占用优化
 
 1. 目标指标（【设计决策】，在 M5 实测基线后确认）：
@@ -663,17 +706,17 @@ DesktopOrganizer/
 
 以下为原方案未明确到实现层、本文按建议默认值推进的事项。**在对应里程碑开始前由用户确认或调整**，确认后回写本文档并保持接口文档同步。
 
-| 编号 | 事项 | 建议默认值 | 备选方案 | 确认时机 |
+| 编号 | 事项 | 建议默认值 | 备选方案 | 状态 |
 | --- | --- | --- | --- | --- |
-| D-1 | 自动分类的目标分组 | 按 6 个分类创建 / 复用同名分组（应用程序、图片、文档、视频、文件夹、其他），仅处理未分组项目 | 将分类映射到 4 个默认分组，或在预览窗口允许用户为每个分类选择目标分组 | M3 开始前 |
-| D-2 | 主题选项与默认外观 | 深色（默认）/ 浅色 / 跟随系统；默认分组背景色 `#1F2A37`、透明度 0.60 | 仅深色 / 浅色；或增加多套预设主题 | M3 开始前 |
-| D-3 | 系统虚拟图标（此电脑、回收站、控制面板等） | 不参与分组与自动整理，保持原生位置 | 支持归入分组（需额外处理虚拟 PIDL，复杂度高） | M2 POC 完成后 |
-| D-4 | 托盘「检查更新」的 V1 行为 | 显示当前版本号并提供 GitHub Releases 页面链接，不实现后台自动更新 | 仅提示当前已是最新版本；或 V1 暂置灰 | M1 开始前 |
-| D-5 | 安装包工具与发布方式 | Inno Setup + 自包含 `win-x64` 发布（无需单独安装 .NET 运行时） | WiX Toolset；或依赖 .NET 10 运行时以减小体积 | M5 开始前 |
-| D-6 | 语言支持 | V1 仅简体中文，保留 `language` 配置项 | V1 即支持中 / 英双语 | M1 开始前 |
-| D-7 | 单元测试框架 | xUnit | NUnit / MSTest | M1 开始前 |
-| D-8 | 分组重名规则 | 不允许重名（不区分大小写，忽略首尾空白），最长 30 字符 | 允许重名，自动分类取最早创建的同名分组 | M3 开始前 |
-| D-9 | 隐藏全部组件 / 分组时图标处理 | 隐藏分组时组内图标临时回到桌面自由区、归属记录保留；显示时恢复排布 | 仅隐藏面板而保持图标在分组区域位置不动 | M2 POC 结论后（M3 前） |
-| D-10 | 空闲资源占用目标 | 空闲 CPU 平均 ≤ 1%；不设硬性内存上限，M5 记录基线 | 设定具体内存上限（如 ≤ 200 MB） | M5 开始前 |
+| D-1 | 自动分类的目标分组 | 按 6 个分类创建 / 复用同名分组（应用程序、图片、文档、视频、文件夹、其他），仅处理未分组项目 | 将分类映射到 4 个默认分组，或在预览窗口允许用户为每个分类选择目标分组 | **已确认采用默认值**（2026-12-19） |
+| D-2 | 主题选项与默认外观 | 深色（默认）/ 浅色 / 跟随系统；默认分组背景色 `#1F2A37`、透明度 0.60 | 仅深色 / 浅色；或增加多套预设主题 | **已确认采用默认值**（2026-12-19） |
+| D-3 | 系统虚拟图标（此电脑、回收站、控制面板等） | 不参与分组与自动整理，保持原生位置 | 支持归入分组（需额外处理虚拟 PIDL，复杂度高） | **已确认采用默认值**（2026-12-19） |
+| D-4 | 托盘「检查更新」的 V1 行为 | 显示当前版本号并提供 GitHub Releases 页面链接，不实现后台自动更新 | 仅提示当前已是最新版本；或 V1 暂置灰 | **已确认采用默认值**（2026-12-19），M1 实现 |
+| D-5 | 安装包工具与发布方式 | Inno Setup + 自包含 `win-x64` 发布（无需单独安装 .NET 运行时） | WiX Toolset；或依赖 .NET 10 运行时以减小体积 | **已确认采用默认值**（2026-12-19），M5 实施 |
+| D-6 | 语言支持 | V1 仅简体中文，保留 `language` 配置项 | V1 即支持中 / 英双语 | 已按默认值执行（M1：简体中文） |
+| D-7 | 单元测试框架 | xUnit | NUnit / MSTest | 已按默认值执行（M1：xUnit） |
+| D-8 | 分组重名规则 | 不允许重名（不区分大小写，忽略首尾空白），最长 30 字符 | 允许重名，自动分类取最早创建的同名分组 | 待确认（M3 开始前） |
+| D-9 | 隐藏全部组件 / 分组时图标处理 | 隐藏分组时组内图标临时回到桌面自由区、归属记录保留；显示时恢复排布 | 仅隐藏面板而保持图标在分组区域位置不动 | 待确认（M2 POC 结论后、M3 前） |
+| D-10 | 空闲资源占用目标 | 空闲 CPU 平均 ≤ 1%；不设硬性内存上限，M5 记录基线 | 设定具体内存上限（如 ≤ 200 MB） | 待确认（M5 开始前） |
 
 > 除上表事项外，所有功能、范围、阶段顺序、验收目标均以 [`桌面整理开发.pdf`](../桌面整理开发.pdf) 为准；实现中发现新的范围性问题时，先记录并确认，不自行扩展。

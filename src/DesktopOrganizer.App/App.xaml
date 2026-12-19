@@ -1,0 +1,27 @@
+<Application x:Class="DesktopOrganizer.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:DesktopOrganizer.App.ViewModels"
+             xmlns:views="clr-namespace:DesktopOrganizer.App.Views"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Styles/Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <DataTemplate DataType="{x:Type vm:DesktopOrganizeViewModel}">
+                <views:DesktopOrganizeView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:WidgetsViewModel}">
+                <views:WidgetsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:AppearanceViewModel}">
+                <views:AppearanceView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:GeneralSettingsViewModel}">
+                <views:GeneralSettingsView />
+            </DataTemplate>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

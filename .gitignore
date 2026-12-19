@@ -57,6 +57,10 @@ Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
 
+# Local tooling / screenshots
+.screenshots/
+.workbuddy/
+
 # Installer output
 installer/Output/
 installer/*.exe

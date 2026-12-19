@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>DesktopOrganizer.App</RootNamespace>
+    <AssemblyName>DesktopOrganizer</AssemblyName>
+    <Version>0.1.0</Version>
+    <Product>Desktop Organizer</Product>
+    <AssemblyTitle>Desktop Organizer</AssemblyTitle>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopOrganizer.Core\DesktopOrganizer.Core.csproj" />
+    <ProjectReference Include="..\DesktopOrganizer.Desktop\DesktopOrganizer.Desktop.csproj" />
+    <ProjectReference Include="..\DesktopOrganizer.Widgets\DesktopOrganizer.Widgets.csproj" />
+    <ProjectReference Include="..\DesktopOrganizer.Infrastructure\DesktopOrganizer.Infrastructure.csproj" />
+    <ProjectReference Include="..\DesktopOrganizer.Wallpapers\DesktopOrganizer.Wallpapers.csproj" />
+  </ItemGroup>
+
+</Project>
