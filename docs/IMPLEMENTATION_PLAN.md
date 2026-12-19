@@ -436,6 +436,11 @@ DesktopOrganizer/
 3. 折叠与展开（按 D-9 / D-11）：折叠时面板仅保留标题栏、组内图标按 D-9 **移回桌面自由区**（非隐藏，归属记录保留），状态写入 `IsCollapsed`；自由区落点排除已占用槽位与分组面板区域（冲突时优先保留用户位置）；折叠期间用户手动移动图标以用户最后位置为准（不自动拉回，拖入其他展开分组则改归该组，停留在自由区则移出分组）；展开时恢复面板尺寸并按归属与 `SortOrder` 将仍在组内的图标移回分组内容区。
 4. 锁定：分组位置锁定状态写入 `IsLocked`。
 
+> **M3.2 / M3.3 实现记录（2026-12-19，`feature/m3-desktop-management`）**：
+> - M3.2：`WpfDesktopGroupPanelHost` 处理标题栏拖动（`WM_LBUTTONDOWN` / `WM_MOUSEMOVE` / `WM_LBUTTONUP`）与左 / 右 / 下边缘缩放（最小尺寸按 `GroupGridMetrics × DPI`），`IsLocked` 时忽略拖动与缩放；松开后通过 `BoundsChanged` 事件交由 `DesktopLayoutCoordinator` 调用 `UpdatePlacementAsync` 保存（含跨显示器 `MonitorId` 换算与工作区钳制）并重新排布展开分组图标；标题栏与边缘悬停切换光标。
+> - M3.3：折叠 / 展开按 D-9 实现（`DesktopFreeSlotFinder` 计算自由区空槽，排除所有图标（含系统虚拟图标）占用槽位与分组面板区域）；展开按归属与 `SortOrder` 排回内容区；折叠期间用户移动图标沿用 M2 归属判定（以用户最后位置为准、移出分组或改归其他展开分组）。`ShellDesktopIconHost` 增加自身移动目标位置记录（`PendingSelfMove`），抑制 Shell 位置更新滞后导致的自身移动误报为「用户拖动」；组内按位置排序重算 `SortOrder` 的逻辑已由测试覆盖。
+> - 测试：`DesktopFreeSlotFinder` 3 项 + 协调器 4 项（位置尺寸保存重排、折叠释放 / 展开收回、折叠期间用户移动、组内排序）+ 服务 `UpdatePlacementAsync` 1 项；全部 67 项测试通过，构建 0 错误 0 警告；真实环境已验证拖动、缩放、锁定禁止拖动、折叠释放 / 展开收回。
+
 #### M3.4 透明度、颜色与外观设置
 
 1. 分组属性：`BackgroundColor`（`#RRGGBB`）与 `Opacity`（0.0–1.0）。**方案 A′ 约束**：桌面层无法呈现真正的半透明背景（见 M2_POC_RESULTS 第 10.3 节），`BackgroundColor` 用于不透明标题栏 / 边框。

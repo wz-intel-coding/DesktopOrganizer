@@ -20,6 +20,23 @@ public sealed class DesktopFileChangedEventArgs : EventArgs
     public DesktopFileChangeKind Kind { get; init; }
 }
 
+/// <summary>桌面分组通过标题栏拖动 / 边缘缩放完成后的位置、尺寸与所属显示器变更（M3.2）。</summary>
+public sealed class DesktopGroupBoundsChangedEventArgs : EventArgs
+{
+    public DesktopGroupBoundsChangedEventArgs(string groupId, string monitorId, PixelRect bounds)
+    {
+        GroupId = groupId;
+        MonitorId = monitorId;
+        Bounds = bounds;
+    }
+
+    public string GroupId { get; }
+
+    public string MonitorId { get; }
+
+    public PixelRect Bounds { get; }
+}
+
 /// <summary>桌面分组标题栏右键菜单操作请求（M3.1）。</summary>
 public sealed class DesktopGroupActionRequestedEventArgs : EventArgs
 {

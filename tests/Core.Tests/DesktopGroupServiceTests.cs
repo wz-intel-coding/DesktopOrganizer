@@ -71,6 +71,30 @@ public sealed class DesktopGroupServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdatePlacement_UpdatesMonitorAndClampsMinimumSize()
+    {
+        var created = await _service.CreateGroupAsync("分组", @"\\.\DISPLAY1", new PixelRect(0, 0, 320, 360));
+
+        await _service.UpdatePlacementAsync(created.Id, @"\\.\DISPLAY2", new PixelRect(40, 50, 10, 20));
+
+        var loaded = await _groups.GetByIdAsync(created.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal(@"\\.\DISPLAY2", loaded.MonitorId);
+        Assert.Equal(40, loaded.X);
+        Assert.Equal(50, loaded.Y);
+        Assert.Equal(GroupGridMetrics.MinGroupWidth, loaded.Width);
+        Assert.Equal(GroupGridMetrics.MinGroupHeight, loaded.Height);
+
+        await _service.UpdatePlacementAsync(created.Id, @"\\.\DISPLAY2", new PixelRect(60, 70, 500, 600));
+        loaded = await _groups.GetByIdAsync(created.Id);
+        Assert.NotNull(loaded);
+        Assert.Equal((60, 70, 500, 600), (loaded.X, loaded.Y, loaded.Width, loaded.Height));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _service.UpdatePlacementAsync(created.Id, "   ", new PixelRect(0, 0, 320, 360)));
+    }
+
+    [Fact]
     public async Task InvalidInputs_Throw()
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>

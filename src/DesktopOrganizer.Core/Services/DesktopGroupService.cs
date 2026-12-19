@@ -90,6 +90,26 @@ public sealed class DesktopGroupService : IDesktopGroupService
         await _repository.UpsertAsync(group, cancellationToken);
     }
 
+    public async Task UpdatePlacementAsync(
+        string groupId,
+        string monitorId,
+        PixelRect bounds,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId))
+        {
+            throw new ArgumentException("显示器标识不能为空。", nameof(monitorId));
+        }
+
+        var group = await GetRequiredAsync(groupId, cancellationToken);
+        group.MonitorId = monitorId;
+        group.X = bounds.X;
+        group.Y = bounds.Y;
+        group.Width = Math.Max(GroupGridMetrics.MinGroupWidth, bounds.Width);
+        group.Height = Math.Max(GroupGridMetrics.MinGroupHeight, bounds.Height);
+        await _repository.UpsertAsync(group, cancellationToken);
+    }
+
     public async Task SetAppearanceAsync(
         string groupId,
         string backgroundColor,

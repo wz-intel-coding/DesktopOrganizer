@@ -431,6 +431,10 @@ public interface IDesktopGroupService
     Task RenameGroupAsync(string groupId, string newName, CancellationToken cancellationToken = default);
     Task DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default);
     Task UpdateBoundsAsync(string groupId, int x, int y, int width, int height, CancellationToken cancellationToken = default);
+
+    /// <summary>更新分组所属显示器与位置尺寸（M3.2 跨显示器拖动 / 缩放完成后保存）。</summary>
+    Task UpdatePlacementAsync(string groupId, string monitorId, PixelRect bounds, CancellationToken cancellationToken = default);
+
     Task SetAppearanceAsync(string groupId, string backgroundColor, double opacity, CancellationToken cancellationToken = default);
     Task SetCollapsedAsync(string groupId, bool isCollapsed, CancellationToken cancellationToken = default);
     Task SetLockedAsync(string groupId, bool locked, CancellationToken cancellationToken = default);
@@ -531,6 +535,9 @@ public interface IDesktopGroupPanelHost
 {
     /// <summary>桌面分组标题栏右键菜单操作（重命名 / 折叠展开 / 锁定解锁 / 删除），由上层弹出对话框并执行变更。</summary>
     event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested;
+
+    /// <summary>标题栏拖动 / 边缘缩放完成后的最终位置、尺寸与所属显示器（M3.2），由上层保存并重排图标。</summary>
+    event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanged;
 
     Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default);
     Task UpdatePanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default);
@@ -941,11 +948,11 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | 首次启动默认分组 | `DefaultGroupInitializer`（M3.1 已实现：4 个默认分组 + `defaultGroupsInitialized` 标记） | `Core/Services` | M3 |
 | `IAutoOrganizeService` | `AutoOrganizeService` | `Core/Services` | M3 |
 | `ILayoutService` | `LayoutService`（M2 采用即时写库 + 会话标记，统一布局保存接口在 M4 组件加入后实现） | `Core/Services` | M4 / M5 |
-| 纯规则 | `DesktopItemClassifier`、`GroupHitTester`、`GroupIconGridLayout`、`GroupNameValidator`、`GroupGridMetrics` | `Core/Services` | M2 / M3 |
+| 纯规则 | `DesktopItemClassifier`、`GroupHitTester`、`GroupIconGridLayout`、`DesktopFreeSlotFinder`（M3.3 折叠自由区落点）、`GroupNameValidator`、`GroupGridMetrics` | `Core/Services` | M2 / M3 |
 | `IDesktopIconHost` | `ShellDesktopIconHost`（已实现核心） | `Desktop/ShellIntegration` | M2 |
 | `IShellFileService` | `ShellFileService` | `Desktop/ShellIntegration` | M3 |
-| `IDesktopGroupPanelHost` | `WpfDesktopGroupPanelHost`（A′ 镂空覆盖层，已实现核心；M3.1 标题栏右键菜单） | `Desktop/DesktopHost` | M2 / M3 |
-| 分组面板 / 图标同步 | `DesktopLayoutCoordinator`（已实现 M2.3–M2.5 核心与 M3.1 分组生命周期操作）；拖动 / 缩放 / 折叠移出等交互在 M3.2–M3.3 完善 | `Desktop/DesktopGroups`、`Desktop/DesktopItems` | M2 / M3 |
+| `IDesktopGroupPanelHost` | `WpfDesktopGroupPanelHost`（A′ 镂空覆盖层，已实现核心；M3.1 标题栏右键菜单；M3.2 标题栏拖动 / 边缘缩放 / 锁定禁止） | `Desktop/DesktopHost` | M2 / M3 |
+| 分组面板 / 图标同步 | `DesktopLayoutCoordinator`（已实现 M2.3–M2.5 核心、M3.1 分组生命周期操作、M3.2 位置尺寸持久化与重排、M3.3 D-9 折叠释放 / 展开收回） | `Desktop/DesktopGroups`、`Desktop/DesktopItems` | M2 / M3 |
 | `IDesktopFileMonitor` | `DesktopFileMonitor` | `Infrastructure/Windows` | M2 |
 | `IMonitorService` | `MonitorService`（已实现） | `Infrastructure/Windows` | M2 |
 | `IAutoStartService` | `RegistryAutoStartService` | `Infrastructure/Windows` | M5 |

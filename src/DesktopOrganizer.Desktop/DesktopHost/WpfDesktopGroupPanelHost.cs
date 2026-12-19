@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using DesktopOrganizer.Core.Interfaces;
 using DesktopOrganizer.Core.Models;
+using DesktopOrganizer.Core.Services;
 using DesktopOrganizer.Desktop.ShellIntegration;
 
 namespace DesktopOrganizer.Desktop.DesktopHost;
@@ -21,7 +22,12 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
     private const int TitleBarHeightDip = 36;
     private const int BorderThicknessDip = 3;
     private const int CornerRadiusDip = 14;
+    private const int WmSetCursor = 0x0020;
     private const int WmContextMenu = 0x007B;
+    private const int WmMouseMove = 0x0200;
+    private const int WmLeftButtonDown = 0x0201;
+    private const int WmLeftButtonUp = 0x0202;
+    private const int WmCaptureChanged = 0x0215;
     private const int MenuRename = 1;
     private const int MenuToggleCollapse = 2;
     private const int MenuToggleLock = 3;
@@ -36,6 +42,8 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
     private bool _disposed;
 
     public event EventHandler<DesktopGroupActionRequestedEventArgs>? ActionRequested;
+
+    public event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanged;
 
     public WpfDesktopGroupPanelHost(IMonitorService monitorService, IAppLogger? logger = null)
     {
@@ -242,12 +250,7 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         var hwnd = source.Handle;
         source.AddHook((IntPtr hookHwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
         {
-            if (msg == WmContextMenu)
-            {
-                handled = true;
-                ShowTitleBarMenu(entry, hookHwnd);
-            }
-
+            OnPanelMessage(entry, hookHwnd, msg, wParam, lParam, ref handled);
             return IntPtr.Zero;
         });
 
@@ -300,6 +303,311 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
 
         entry.Source = source;
         entry.Hwnd = hwnd;
+        entry.WindowX = x;
+        entry.WindowY = y;
+        entry.WindowWidth = width;
+        entry.WindowHeight = renderHeight;
+        entry.DpiScale = dpiScale;
+        entry.Drag = null;
+    }
+
+    private void OnPanelMessage(PanelEntry entry, IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        switch (msg)
+        {
+            case WmContextMenu:
+                handled = true;
+                ShowTitleBarMenu(entry, hwnd);
+                break;
+
+            case WmSetCursor:
+                handled = TrySetHoverCursor(entry, hwnd);
+                break;
+
+            case WmLeftButtonDown:
+                if (BeginDrag(entry, hwnd, lParam))
+                {
+                    handled = true;
+                }
+
+                break;
+
+            case WmMouseMove:
+                if (entry.Drag is not null)
+                {
+                    UpdateDrag(entry, hwnd);
+                    handled = true;
+                }
+
+                break;
+
+            case WmLeftButtonUp:
+                if (entry.Drag is not null)
+                {
+                    EndDrag(entry);
+                    handled = true;
+                }
+
+                break;
+
+            case WmCaptureChanged:
+                if (entry.Drag is not null && wParam != hwnd)
+                {
+                    EndDrag(entry);
+                }
+
+                break;
+        }
+    }
+
+    private static DragMode? HitTestDragMode(PanelEntry entry, int clientX, int clientY)
+    {
+        if (entry.Descriptor.IsLocked)
+        {
+            return null;
+        }
+
+        if (entry.Descriptor.IsCollapsed)
+        {
+            return DragMode.Move;
+        }
+
+        var scale = entry.DpiScale > 0 ? entry.DpiScale : 1.0;
+        var titlePx = (int)Math.Round(TitleBarHeightDip * scale);
+        var borderPx = Math.Max(2, (int)Math.Round(BorderThicknessDip * scale));
+        var width = entry.WindowWidth;
+        var height = entry.WindowHeight;
+
+        if (clientY < titlePx)
+        {
+            return DragMode.Move;
+        }
+
+        bool left = clientX <= borderPx;
+        bool right = clientX >= width - borderPx;
+        bool bottom = clientY >= height - borderPx;
+        if (bottom && left)
+        {
+            return DragMode.ResizeLeftBottom;
+        }
+
+        if (bottom && right)
+        {
+            return DragMode.ResizeRightBottom;
+        }
+
+        if (bottom)
+        {
+            return DragMode.ResizeBottom;
+        }
+
+        if (left)
+        {
+            return DragMode.ResizeLeft;
+        }
+
+        return right ? DragMode.ResizeRight : null;
+    }
+
+    private bool BeginDrag(PanelEntry entry, IntPtr hwnd, IntPtr lParam)
+    {
+        var value = lParam.ToInt64();
+        int clientX = unchecked((short)(value & 0xFFFF));
+        int clientY = unchecked((short)((value >> 16) & 0xFFFF));
+        var mode = HitTestDragMode(entry, clientX, clientY);
+        if (mode is null || !DesktopNativeMethods.GetCursorPos(out var cursor))
+        {
+            return false;
+        }
+
+        entry.Drag = new DragState
+        {
+            Mode = mode.Value,
+            StartCursorX = cursor.X,
+            StartCursorY = cursor.Y,
+            StartX = entry.WindowX,
+            StartY = entry.WindowY,
+            StartWidth = entry.WindowWidth,
+            StartHeight = entry.WindowHeight,
+            DpiScale = entry.DpiScale
+        };
+        DesktopNativeMethods.SetCapture(hwnd);
+        return true;
+    }
+
+    private void UpdateDrag(PanelEntry entry, IntPtr hwnd)
+    {
+        var drag = entry.Drag;
+        if (drag is null || !DesktopNativeMethods.GetCursorPos(out var cursor))
+        {
+            return;
+        }
+
+        int dx = cursor.X - drag.StartCursorX;
+        int dy = cursor.Y - drag.StartCursorY;
+        int x = drag.StartX;
+        int y = drag.StartY;
+        int width = drag.StartWidth;
+        int height = drag.StartHeight;
+        var scale = drag.DpiScale > 0 ? drag.DpiScale : 1.0;
+        int minWidth = (int)Math.Round((GroupGridMetrics.IconCellWidth + 2 * GroupGridMetrics.ContentPadding) * scale);
+        int minHeight = (int)Math.Round((GroupGridMetrics.TitleBarHeight + GroupGridMetrics.IconCellHeight + 2 * GroupGridMetrics.ContentPadding) * scale);
+
+        switch (drag.Mode)
+        {
+            case DragMode.Move:
+                x = drag.StartX + dx;
+                y = drag.StartY + dy;
+                break;
+
+            case DragMode.ResizeRight:
+                width = Math.Max(minWidth, drag.StartWidth + dx);
+                break;
+
+            case DragMode.ResizeBottom:
+                height = Math.Max(minHeight, drag.StartHeight + dy);
+                break;
+
+            case DragMode.ResizeRightBottom:
+                width = Math.Max(minWidth, drag.StartWidth + dx);
+                height = Math.Max(minHeight, drag.StartHeight + dy);
+                break;
+
+            case DragMode.ResizeLeft:
+                width = Math.Max(minWidth, drag.StartWidth - dx);
+                x = drag.StartX + (drag.StartWidth - width);
+                break;
+
+            case DragMode.ResizeLeftBottom:
+                width = Math.Max(minWidth, drag.StartWidth - dx);
+                x = drag.StartX + (drag.StartWidth - width);
+                height = Math.Max(minHeight, drag.StartHeight + dy);
+                break;
+        }
+
+        if (x == entry.WindowX && y == entry.WindowY && width == entry.WindowWidth && height == entry.WindowHeight)
+        {
+            return;
+        }
+
+        entry.WindowX = x;
+        entry.WindowY = y;
+        entry.WindowWidth = width;
+        entry.WindowHeight = height;
+        DesktopNativeMethods.SetWindowPos(
+            hwnd,
+            IntPtr.Zero,
+            x,
+            y,
+            width,
+            height,
+            DesktopNativeMethods.SWP_NOZORDER |
+            DesktopNativeMethods.SWP_NOACTIVATE |
+            DesktopNativeMethods.SWP_SHOWWINDOW);
+
+        if (!entry.Descriptor.IsCollapsed)
+        {
+            ApplyRegion(hwnd, width, height, scale, collapsed: false);
+        }
+    }
+
+    private void EndDrag(PanelEntry entry)
+    {
+        var drag = entry.Drag;
+        if (drag is null)
+        {
+            return;
+        }
+
+        entry.Drag = null;
+        DesktopNativeMethods.ReleaseCapture();
+
+        bool changed = entry.WindowX != drag.StartX ||
+                       entry.WindowY != drag.StartY ||
+                       entry.WindowWidth != drag.StartWidth ||
+                       entry.WindowHeight != drag.StartHeight;
+        if (!changed)
+        {
+            return;
+        }
+
+        if (_defView == IntPtr.Zero || !DesktopNativeMethods.GetWindowRect(_defView, out var defViewRect))
+        {
+            return;
+        }
+
+        var descriptor = entry.Descriptor;
+        var monitors = _monitorService.GetMonitors();
+        if (monitors.Count == 0)
+        {
+            return;
+        }
+
+        int virtualLeft = defViewRect.Left + entry.WindowX;
+        int virtualTop = defViewRect.Top + entry.WindowY;
+        var center = new PixelPoint(virtualLeft + entry.WindowWidth / 2, virtualTop + entry.WindowHeight / 2);
+        var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, center) ?? monitors[0];
+
+        var workLeft = monitor.WorkArea.X - monitor.Bounds.X;
+        var workTop = monitor.WorkArea.Y - monitor.Bounds.Y;
+        var workRight = workLeft + monitor.WorkArea.Width;
+        var workBottom = workTop + monitor.WorkArea.Height;
+
+        int width = descriptor.IsCollapsed ? descriptor.Width : entry.WindowWidth;
+        int height = descriptor.IsCollapsed ? descriptor.Height : entry.WindowHeight;
+        int relativeLeft = virtualLeft - monitor.Bounds.X;
+        int relativeTop = virtualTop - monitor.Bounds.Y;
+        int maxLeft = Math.Max(workLeft, workRight - entry.WindowWidth);
+        int maxTop = Math.Max(workTop, workBottom - entry.WindowHeight);
+        int clampedLeft = Math.Clamp(relativeLeft, workLeft, maxLeft);
+        int clampedTop = Math.Clamp(relativeTop, workTop, maxTop);
+
+        var bounds = new PixelRect(clampedLeft, clampedTop, width, height);
+        var groupId = descriptor.GroupId;
+        var monitorId = monitor.MonitorId;
+        _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (!_disposed)
+            {
+                BoundsChanged?.Invoke(this, new DesktopGroupBoundsChangedEventArgs(groupId, monitorId, bounds));
+            }
+        }));
+    }
+
+    private bool TrySetHoverCursor(PanelEntry entry, IntPtr hwnd)
+    {
+        if (entry.Drag is not null)
+        {
+            return true;
+        }
+
+        if (entry.Descriptor.IsLocked)
+        {
+            return false;
+        }
+
+        if (!DesktopNativeMethods.GetCursorPos(out var cursor) ||
+            !DesktopNativeMethods.GetWindowRect(hwnd, out var rect))
+        {
+            return false;
+        }
+
+        var mode = HitTestDragMode(entry, cursor.X - rect.Left, cursor.Y - rect.Top);
+        if (mode is null)
+        {
+            return false;
+        }
+
+        IntPtr cursorId = mode switch
+        {
+            DragMode.Move => DesktopNativeMethods.IDC_SIZEALL,
+            DragMode.ResizeRight or DragMode.ResizeLeft => DesktopNativeMethods.IDC_SIZEWE,
+            DragMode.ResizeBottom => DesktopNativeMethods.IDC_SIZENS,
+            DragMode.ResizeRightBottom or DragMode.ResizeLeftBottom => DesktopNativeMethods.IDC_SIZENWSE,
+            _ => DesktopNativeMethods.IDC_ARROW
+        };
+        DesktopNativeMethods.SetCursor(DesktopNativeMethods.LoadCursorW(IntPtr.Zero, cursorId));
+        return true;
     }
 
     private void ShowTitleBarMenu(PanelEntry entry, IntPtr hwnd)
@@ -349,7 +657,16 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
             };
             if (action is not null)
             {
-                ActionRequested?.Invoke(this, new DesktopGroupActionRequestedEventArgs(descriptor.GroupId, action.Value));
+                // 延迟到弹出菜单返回后再通知上层（避免在窗口过程内销毁 / 重建面板）
+                var actionValue = action.Value;
+                var groupId = descriptor.GroupId;
+                _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+                {
+                    if (!_disposed)
+                    {
+                        ActionRequested?.Invoke(this, new DesktopGroupActionRequestedEventArgs(groupId, actionValue));
+                    }
+                }));
             }
         }
         finally
@@ -444,6 +761,35 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         return _dispatcher.InvokeAsync(action).Task;
     }
 
+    private enum DragMode
+    {
+        Move,
+        ResizeRight,
+        ResizeBottom,
+        ResizeRightBottom,
+        ResizeLeft,
+        ResizeLeftBottom
+    }
+
+    private sealed class DragState
+    {
+        public DragMode Mode { get; init; }
+
+        public int StartCursorX { get; init; }
+
+        public int StartCursorY { get; init; }
+
+        public int StartX { get; init; }
+
+        public int StartY { get; init; }
+
+        public int StartWidth { get; init; }
+
+        public int StartHeight { get; init; }
+
+        public double DpiScale { get; init; }
+    }
+
     private sealed class PanelEntry
     {
         public PanelEntry(DesktopGroupPanel descriptor)
@@ -456,5 +802,17 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         public HwndSource? Source { get; set; }
 
         public IntPtr Hwnd { get; set; }
+
+        public int WindowX { get; set; }
+
+        public int WindowY { get; set; }
+
+        public int WindowWidth { get; set; }
+
+        public int WindowHeight { get; set; }
+
+        public double DpiScale { get; set; } = 1.0;
+
+        public DragState? Drag { get; set; }
     }
 }

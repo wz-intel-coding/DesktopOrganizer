@@ -561,4 +561,24 @@ internal static class DesktopNativeMethods
 
     [DllImport("shell32.dll")]
     public static extern uint ILGetSize(IntPtr pidl);
+
+    // ---- 鼠标捕获与光标（M3.2 分组标题栏拖动 / 边缘缩放） ----
+    public static readonly IntPtr IDC_ARROW = new(32512);
+    public static readonly IntPtr IDC_SIZENWSE = new(32642);
+    public static readonly IntPtr IDC_SIZEWE = new(32644);
+    public static readonly IntPtr IDC_SIZENS = new(32645);
+    public static readonly IntPtr IDC_SIZEALL = new(32646);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCapture(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCursor(IntPtr hCursor);
 }
