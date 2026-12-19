@@ -41,11 +41,19 @@ internal sealed class TempTestDirectory : IDisposable
 
 internal sealed class FakeLogger : IAppLogger
 {
+    public List<string> Traces { get; } = [];
+
+    public List<string> Debugs { get; } = [];
+
     public List<string> Infos { get; } = [];
 
     public List<string> Warnings { get; } = [];
 
     public List<(string Message, Exception? Exception)> Errors { get; } = [];
+
+    public void Trace(string message) => Traces.Add(message);
+
+    public void Debug(string message) => Debugs.Add(message);
 
     public void Info(string message) => Infos.Add(message);
 

@@ -218,7 +218,19 @@ DesktopOrganizer/
   - `Windows/`：`MutexSingleInstanceService`（命名互斥量 + 命名管道激活）、`ShellTrayService`（Win32 `Shell_NotifyIcon` + 隐藏消息窗口 + 原生右键菜单）。
 - `src/DesktopOrganizer.Wallpapers/`：`Abstractions/IWallpaperProvider.cs`、`NullWallpaperProvider`（空实现，V1 不启用）。
 - `src/DesktopOrganizer.Desktop/`、`src/DesktopOrganizer.Widgets/`：按规划目录建立空目录（`.gitkeep`），待 M2 / M4 实现。
-- `tests/Core.Tests/`：数据库初始化、仓储 CRUD / 外键级联 / 路径大小写、`AppSettings` 读写与非法值回退、`config.json` 读写 / 损坏回退、文件日志等 20 个单元测试。
+- `tests/Core.Tests/`：数据库初始化、仓储 CRUD / 外键级联 / 路径大小写、`AppSettings` 读写与非法值回退、`config.json` 读写 / 损坏回退、文件日志、会话标记等 26 个单元测试。
+
+评审问题修复（依据 [M1_REVIEW.md](M1_REVIEW.md)，2026-12-19 在合并前补齐）：
+
+- P-1：`App.xaml.cs` 注册 `DispatcherUnhandledException`、`AppDomain.UnhandledException`、`TaskScheduler.UnobservedTaskException`；致命异常按「写日志 → 尽力恢复原生桌面状态 → 释放托盘与单实例锁 → 退出」处理，且不删除 `session.lock`。
+- P-2：新增 `ISessionMarkerService` / `FileSessionMarkerService`，启动获取单实例后检测并写入 `cache/session.lock`（JSON：`processId`、`startedAt`），正常退出删除；下次启动检测到残留时记录警告并输出上次会话信息。
+- P-3：合并 `feature/m1-foundation` → `main` 并打标签 `m1-base-framework`。
+- P-4：新增根目录 `global.json` 锁定 SDK `11.0.101`（`rollForward: latestFeature`）；README 开发环境同步说明。
+- P-5：`.screenshots/`、`.workbuddy/` 加入 `.gitignore`。
+- I-1：`IAppSettingsRepository` 增加 `SetManyAsync`，`AppSettingsService` 的整体保存与默认值纠正改为单事务批量写入。
+- I-2：SQLite 连接明确启用内置连接池（`Pooling = true`），批量写入共享同一连接与事务。
+- I-3：`IAppLogger` 补齐 `Trace` / `Debug`，`FileLogger` 实现对应输出；`critical` 日志级别映射到 Error 门槛，避免屏蔽错误日志。
+- I-4：`tests/Desktop.Tests` 将在 M2 中填充纯函数单元测试（`GroupHitTester`、`GroupIconGridLayout`、坐标换算）。
 
 自测结果：
 
@@ -560,6 +572,8 @@ DesktopOrganizer/
    - 重新初始化桌面层并以数据库为准对账当前桌面图标，恢复分组面板与组件；不弹出破坏性操作。
 3. 注册全局未处理异常捕获（`DispatcherUnhandledException`、`AppDomain.UnhandledException`、`TaskScheduler.UnobservedTaskException`）：写入日志 → 尽力恢复原生桌面可见状态（确保图标未被隐藏、面板窗口关闭）→ 释放单实例锁 → 提示用户并退出。
 4. 验证：强制结束进程、在拖拽 / 折叠 / 隐藏操作过程中结束进程，重启软件与原生桌面均正常。
+
+> 前置说明：全局异常捕获与 `session.lock` 会话标记已作为 M2 前置项在 M1 补齐（评审 P-1 / P-2）；M5.3 在此基础上补齐桌面层恢复动作（由桌面层注册恢复原生图标可见性与面板状态）并完成强制结束进程回归验证。
 
 #### M5.4 低资源占用优化
 

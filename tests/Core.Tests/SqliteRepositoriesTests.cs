@@ -255,6 +255,25 @@ public sealed class SqliteRepositoriesTests : IAsyncLifetime
         Assert.Equal("zh-CN", all["language"]);
     }
 
+    [Fact]
+    public async Task AppSettings_SetMany_UpsertsAllValues()
+    {
+        await _settings.SetAsync("theme", "Dark");
+
+        await _settings.SetManyAsync(new Dictionary<string, string>
+        {
+            ["theme"] = "Light",
+            ["language"] = "zh-CN",
+            ["layoutLocked"] = "true"
+        });
+
+        var all = await _settings.GetAllAsync();
+        Assert.Equal(3, all.Count);
+        Assert.Equal("Light", all["theme"]);
+        Assert.Equal("zh-CN", all["language"]);
+        Assert.Equal("true", all["layoutLocked"]);
+    }
+
     private static DesktopGroup CreateGroup(string id) =>
         new()
         {

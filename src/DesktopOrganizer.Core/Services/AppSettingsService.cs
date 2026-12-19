@@ -23,7 +23,7 @@ public sealed class AppSettingsService : IAppSettingsService
         var values = await _repository.GetAllAsync(cancellationToken);
         var defaults = new AppPreferences();
         var preferences = new AppPreferences();
-        var corrections = new List<KeyValuePair<string, string>>();
+        var corrections = new Dictionary<string, string>(StringComparer.Ordinal);
 
         preferences.AutoStart = ReadBool(values, AppSettingsKeys.AutoStart, defaults.AutoStart, corrections);
         preferences.Theme = ReadTheme(values, defaults.Theme, corrections);
@@ -33,9 +33,9 @@ public sealed class AppSettingsService : IAppSettingsService
         preferences.WidgetsVisible = ReadBool(values, AppSettingsKeys.WidgetsVisible, defaults.WidgetsVisible, corrections);
         preferences.GroupsVisible = ReadBool(values, AppSettingsKeys.GroupsVisible, defaults.GroupsVisible, corrections);
 
-        foreach (var pair in corrections)
+        if (corrections.Count > 0)
         {
-            await _repository.SetAsync(pair.Key, pair.Value, cancellationToken);
+            await _repository.SetManyAsync(corrections, cancellationToken);
         }
 
         return preferences;
@@ -43,24 +43,29 @@ public sealed class AppSettingsService : IAppSettingsService
 
     public async Task SaveAsync(AppPreferences preferences, CancellationToken cancellationToken = default)
     {
-        await _repository.SetAsync(AppSettingsKeys.AutoStart, ToBooleanString(preferences.AutoStart), cancellationToken);
-        await _repository.SetAsync(AppSettingsKeys.Theme, preferences.Theme.ToString(), cancellationToken);
-        await _repository.SetAsync(AppSettingsKeys.Language, preferences.Language, cancellationToken);
-        await _repository.SetAsync(AppSettingsKeys.DisplayMode, preferences.DisplayMode, cancellationToken);
-        await _repository.SetAsync(AppSettingsKeys.LayoutLocked, ToBooleanString(preferences.LayoutLocked), cancellationToken);
-        await _repository.SetAsync(AppSettingsKeys.WidgetsVisible, ToBooleanString(preferences.WidgetsVisible), cancellationToken);
-        await _repository.SetAsync(AppSettingsKeys.GroupsVisible, ToBooleanString(preferences.GroupsVisible), cancellationToken);
+        ArgumentNullException.ThrowIfNull(preferences);
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [AppSettingsKeys.AutoStart] = ToBooleanString(preferences.AutoStart),
+            [AppSettingsKeys.Theme] = preferences.Theme.ToString(),
+            [AppSettingsKeys.Language] = preferences.Language,
+            [AppSettingsKeys.DisplayMode] = preferences.DisplayMode,
+            [AppSettingsKeys.LayoutLocked] = ToBooleanString(preferences.LayoutLocked),
+            [AppSettingsKeys.WidgetsVisible] = ToBooleanString(preferences.WidgetsVisible),
+            [AppSettingsKeys.GroupsVisible] = ToBooleanString(preferences.GroupsVisible)
+        };
+        await _repository.SetManyAsync(values, cancellationToken);
     }
 
     private bool ReadBool(
         IReadOnlyDictionary<string, string> values,
         string key,
         bool defaultValue,
-        List<KeyValuePair<string, string>> corrections)
+        Dictionary<string, string> corrections)
     {
         if (!values.TryGetValue(key, out var raw))
         {
-            corrections.Add(new KeyValuePair<string, string>(key, ToBooleanString(defaultValue)));
+            corrections[key] = ToBooleanString(defaultValue);
             return defaultValue;
         }
 
@@ -70,19 +75,19 @@ public sealed class AppSettingsService : IAppSettingsService
         }
 
         _logger.Warn($"配置项 {key} 的值 \"{raw}\" 非法，已回退默认值 {ToBooleanString(defaultValue)}");
-        corrections.Add(new KeyValuePair<string, string>(key, ToBooleanString(defaultValue)));
+        corrections[key] = ToBooleanString(defaultValue);
         return defaultValue;
     }
 
     private AppTheme ReadTheme(
         IReadOnlyDictionary<string, string> values,
         AppTheme defaultValue,
-        List<KeyValuePair<string, string>> corrections)
+        Dictionary<string, string> corrections)
     {
         const string key = AppSettingsKeys.Theme;
         if (!values.TryGetValue(key, out var raw))
         {
-            corrections.Add(new KeyValuePair<string, string>(key, defaultValue.ToString()));
+            corrections[key] = defaultValue.ToString();
             return defaultValue;
         }
 
@@ -92,7 +97,7 @@ public sealed class AppSettingsService : IAppSettingsService
         }
 
         _logger.Warn($"配置项 {key} 的值 \"{raw}\" 非法，已回退默认值 {defaultValue}");
-        corrections.Add(new KeyValuePair<string, string>(key, defaultValue.ToString()));
+        corrections[key] = defaultValue.ToString();
         return defaultValue;
     }
 
@@ -100,11 +105,11 @@ public sealed class AppSettingsService : IAppSettingsService
         IReadOnlyDictionary<string, string> values,
         string key,
         string defaultValue,
-        List<KeyValuePair<string, string>> corrections)
+        Dictionary<string, string> corrections)
     {
         if (!values.TryGetValue(key, out var raw))
         {
-            corrections.Add(new KeyValuePair<string, string>(key, defaultValue));
+            corrections[key] = defaultValue;
             return defaultValue;
         }
 
@@ -114,7 +119,7 @@ public sealed class AppSettingsService : IAppSettingsService
         }
 
         _logger.Warn($"配置项 {key} 为空，已回退默认值 \"{defaultValue}\"");
-        corrections.Add(new KeyValuePair<string, string>(key, defaultValue));
+        corrections[key] = defaultValue;
         return defaultValue;
     }
 

@@ -254,9 +254,10 @@ public sealed class MainWindowPlacement
 ### 4.2 SQLite 初始化约定
 
 - 每个连接打开后执行 `PRAGMA foreign_keys = ON;`。
+- 连接使用 Microsoft.Data.Sqlite 内置连接池（`Pooling = true`），由连接池复用底层连接。
 - 首次初始化按下方 DDL 建表，并执行 `PRAGMA user_version = 1;`；后续架构变更通过递增 `user_version` 实现迁移。
 - 布尔值以 `INTEGER`（0 / 1）存储；`WidgetType` 以枚举名称字符串存储；时间相关值由服务层生成（ISO 8601）时使用文本，V1 数据表不含时间戳字段。
-- 所有多行写入（如批量归类、重排 `SortOrder`）必须在事务中完成。
+- 所有多行写入（如批量归类、重排 `SortOrder`、`AppSettings` 整体保存）必须在同一个连接与事务中完成。
 
 ### 4.3 表结构 DDL
 
@@ -600,6 +601,15 @@ public interface ISingleInstanceService : IDisposable
     event EventHandler? ActivationRequested;
 }
 
+/// <summary>会话标记：启动时检测并写入 cache/session.lock，正常退出时删除。</summary>
+public interface ISessionMarkerService
+{
+    bool LastSessionCrashed { get; }
+    string? PreviousSessionInfo { get; }
+    Task InitializeAsync(CancellationToken cancellationToken = default);
+    Task MarkCleanExitAsync(CancellationToken cancellationToken = default);
+}
+
 /// <summary>全局配置（AppSettings 表）读写。</summary>
 public interface IAppSettingsService
 {
@@ -615,9 +625,11 @@ public interface IAppConfigurationService
     Task SaveAsync(AppRuntimeConfig config, CancellationToken cancellationToken = default);
 }
 
-/// <summary>文件日志。</summary>
+/// <summary>文件日志（Trace / Debug / Info / Warn / Error；级别过滤由 config.json 的 logLevel 控制）。</summary>
 public interface IAppLogger
 {
+    void Trace(string message);
+    void Debug(string message);
     void Info(string message);
     void Warn(string message);
     void Error(string message, Exception? exception = null);
@@ -669,6 +681,9 @@ public interface IAppSettingsRepository
     Task<IReadOnlyDictionary<string, string>> GetAllAsync(CancellationToken cancellationToken = default);
     Task<string?> GetAsync(string key, CancellationToken cancellationToken = default);
     Task SetAsync(string key, string value, CancellationToken cancellationToken = default);
+
+    /// <summary>在单个事务中批量写入多个键值（用于全局配置整体保存与默认值纠正）。</summary>
+    Task SetManyAsync(IReadOnlyDictionary<string, string> values, CancellationToken cancellationToken = default);
 }
 ```
 
@@ -890,7 +905,7 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 ### 6.8 布局保存、恢复与异常会话
 
 - **保存时机**：分组移动 / 缩放结束、分组外观 / 折叠 / 锁定变化、图标归入 / 移出 / 排序结束、组件移动 / 缩放 / 配置变更 / 显示隐藏 / 锁定变化、退出软件前。
-- **会话标记**：启动时创建 `%AppData%\DesktopOrganizer\cache\session.lock`（内容：进程 ID、启动时间）；正常退出时删除。
+- **会话标记**：由 `ISessionMarkerService`（实现 `FileSessionMarkerService`）在启动获取单实例后检测并写入 `%AppData%\DesktopOrganizer\cache\session.lock`（JSON 内容：`processId`、`startedAt`）；正常退出时删除；致命异常退出时不删除，保留异常标记。
 - **异常恢复**：下次启动检测到 `session.lock` 残留 → `ILayoutService.LastSessionCrashed = true` 并记录日志 → 执行 `CleanupAbnormalSessionAsync()`：删除残留锁、重新初始化桌面层、以数据库为准重新对账桌面图标并恢复分组面板与组件（不修改用户文件、不删除有效归属记录）→ 正常进入主流程。
 - **恢复原则**：数据库是唯一事实来源；桌面图标实际位置以 Shell 查询结果为准，与数据库不一致时以数据库归属重新排布。
 
@@ -930,6 +945,7 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `ISingleInstanceService` | `MutexSingleInstanceService` | `Infrastructure/Windows` | M1 |
 | `IAppSettingsService` | `AppSettingsService` | `Core/Services`（使用 `IAppSettingsRepository`） | M1 |
 | `IAppConfigurationService` | `JsonAppConfigurationService` | `Infrastructure/Configuration` | M1 |
+| `ISessionMarkerService` | `FileSessionMarkerService` | `Infrastructure/Configuration` | M1（M2 前置） |
 | `IAppLogger` | `FileLogger` | `Infrastructure/Logging` | M1 |
 | `IDatabaseInitializer` | `SqliteDatabaseInitializer` | `Infrastructure/Database` | M1 |
 | 4 个仓储接口 | `SqliteDesktopGroupRepository` 等 | `Infrastructure/Database` | M1 |

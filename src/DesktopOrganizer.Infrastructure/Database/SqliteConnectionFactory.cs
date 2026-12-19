@@ -20,7 +20,8 @@ public sealed class SqliteConnectionFactory
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = true
         }.ToString();
     }
 

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Threading;
 using DesktopOrganizer.App.ViewModels;
 using DesktopOrganizer.Core.Interfaces;
 using DesktopOrganizer.Core.Models;
@@ -14,7 +15,8 @@ namespace DesktopOrganizer.App;
 
 /// <summary>
 /// 应用程序组合根与生命周期管理：
-/// 路径 → 配置 → 日志 → 单实例 → 数据库 → 服务 → ViewModel → 主窗口 → 托盘常驻。
+/// 路径 → 配置 → 日志 → 单实例 → 会话标记 → 数据库 → 服务 → ViewModel → 主窗口 → 托盘常驻。
+/// 同时注册全局未处理异常捕获，确保异常时写日志、尽力恢复桌面状态并释放单实例锁。
 /// </summary>
 public partial class App : Application
 {
@@ -22,16 +24,19 @@ public partial class App : Application
     private JsonAppConfigurationService? _configurationService;
     private IAppLogger? _logger;
     private IAppSettingsService? _settingsService;
+    private ISessionMarkerService? _sessionMarkerService;
     private ISingleInstanceService? _singleInstanceService;
     private ITrayService? _trayService;
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
     private bool _isExiting;
     private bool _isShuttingDown;
+    private bool _isHandlingFatalException;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        RegisterGlobalExceptionHandlers();
         try
         {
             await InitializeAsync();
@@ -50,6 +55,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        UnregisterGlobalExceptionHandlers();
         try
         {
             _trayService?.Dispose();
@@ -69,6 +75,20 @@ public partial class App : Application
         }
 
         base.OnExit(e);
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+    }
+
+    private void UnregisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException -= OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
     }
 
     private async Task InitializeAsync()
@@ -95,6 +115,18 @@ public partial class App : Application
         }
 
         _singleInstanceService.ActivationRequested += OnActivationRequested;
+
+        _sessionMarkerService = new FileSessionMarkerService(_paths.SessionLockPath);
+        await _sessionMarkerService.InitializeAsync();
+        if (_sessionMarkerService.LastSessionCrashed)
+        {
+            _logger.Warn(
+                $"检测到上次会话异常退出，将执行恢复对账。上次会话信息：{_sessionMarkerService.PreviousSessionInfo ?? "无记录"}");
+        }
+        else
+        {
+            _logger.Info("会话标记已写入");
+        }
 
         var connectionFactory = new SqliteConnectionFactory(_paths.DatabasePath);
         var databaseInitializer = new SqliteDatabaseInitializer(connectionFactory);
@@ -274,6 +306,18 @@ public partial class App : Application
 
         try
         {
+            if (_sessionMarkerService is not null)
+            {
+                await _sessionMarkerService.MarkCleanExitAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("删除会话标记失败", ex);
+        }
+
+        try
+        {
             _trayService?.Dispose();
         }
         catch (Exception ex)
@@ -386,6 +430,18 @@ public partial class App : Application
         _isExiting = true;
         try
         {
+            if (_sessionMarkerService is not null)
+            {
+                _sessionMarkerService.MarkCleanExitAsync().GetAwaiter().GetResult();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("启动失败退出时删除会话标记失败", ex);
+        }
+
+        try
+        {
             _trayService?.Dispose();
         }
         catch (Exception ex)
@@ -403,5 +459,117 @@ public partial class App : Application
         }
 
         Shutdown(exitCode);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+        HandleFatalException(
+            e.Exception,
+            "UI 线程未处理异常",
+            showMessage: !_isHandlingFatalException,
+            shutdown: true);
+    }
+
+    private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        var exception = e.ExceptionObject as Exception
+            ?? new InvalidOperationException($"未知未处理异常：{e.ExceptionObject}");
+        HandleFatalException(exception, "应用域未处理异常", showMessage: false, shutdown: false);
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        _logger?.Error("后台任务未观察异常", e.Exception);
+        e.SetObserved();
+    }
+
+    /// <summary>
+    /// 致命异常统一处理：写日志 → 尽力恢复桌面状态 → 释放单实例锁 → 退出。
+    /// 注意：不删除 session.lock，保留异常退出标记供下次启动检测与对账。
+    /// </summary>
+    private void HandleFatalException(Exception exception, string source, bool showMessage, bool shutdown)
+    {
+        if (_isHandlingFatalException)
+        {
+            return;
+        }
+
+        _isHandlingFatalException = true;
+        _isExiting = true;
+        _isShuttingDown = true;
+
+        try
+        {
+            _logger?.Error($"发生未处理异常（{source}）", exception);
+        }
+        catch (Exception)
+        {
+            // 日志失败也不能阻碍退出流程
+        }
+
+        try
+        {
+            TryRestoreNativeDesktopState();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("致命异常后恢复桌面状态失败", ex);
+        }
+
+        try
+        {
+            _trayService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("致命异常后释放系统托盘失败", ex);
+        }
+
+        try
+        {
+            _singleInstanceService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("致命异常后释放单实例服务失败", ex);
+        }
+
+        if (showMessage)
+        {
+            try
+            {
+                MessageBox.Show(
+                    $"{AppInfo.DisplayName} 发生未处理异常，程序将退出。\n\n错误信息：{exception.Message}",
+                    AppInfo.DisplayName,
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            catch (Exception)
+            {
+                // 提示失败忽略，继续退出
+            }
+        }
+
+        if (shutdown)
+        {
+            try
+            {
+                Shutdown(1);
+            }
+            catch (Exception)
+            {
+                Environment.Exit(1);
+            }
+        }
+    }
+
+    /// <summary>尽力恢复 Windows 原生桌面可见状态；M1 尚无桌面层，M2 起在此恢复图标与面板状态。</summary>
+    private void TryRestoreNativeDesktopState()
+    {
+        if (_mainWindow is not null && _mainWindow.IsVisible)
+        {
+            _mainWindow.Hide();
+        }
     }
 }

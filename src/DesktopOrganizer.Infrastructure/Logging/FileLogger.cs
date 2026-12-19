@@ -39,6 +39,10 @@ public sealed class FileLogger : IAppLogger
         CleanupOldLogs(DateTime.Today);
     }
 
+    public void Trace(string message) => Write(TraceLevel, "TRACE", message, exception: null);
+
+    public void Debug(string message) => Write(DebugLevel, "DEBUG", message, exception: null);
+
     public void Info(string message) => Write(InformationLevel, "INFO", message, exception: null);
 
     public void Warn(string message) => Write(WarningLevel, "WARN", message, exception: null);
@@ -53,8 +57,7 @@ public sealed class FileLogger : IAppLogger
             "debug" => DebugLevel,
             "information" or "info" => InformationLevel,
             "warning" or "warn" => WarningLevel,
-            "error" => ErrorLevel,
-            "critical" => 5,
+            "error" or "critical" => ErrorLevel,
             _ => InformationLevel
         };
 

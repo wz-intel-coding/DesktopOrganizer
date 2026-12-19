@@ -52,4 +52,41 @@ public sealed class SqliteAppSettingsRepository : IAppSettingsRepository
         command.Parameters.AddWithValue("$value", value);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    public async Task SetManyAsync(IReadOnlyDictionary<string, string> values, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count == 0)
+        {
+            return;
+        }
+
+        await using var connection = _connectionFactory.CreateConnection();
+        using var transaction = connection.BeginTransaction();
+        foreach (var pair in values)
+        {
+            if (string.IsNullOrEmpty(pair.Key))
+            {
+                throw new ArgumentException("配置键不能为空。", nameof(values));
+            }
+
+            if (pair.Value is null)
+            {
+                throw new ArgumentException($"配置项 {pair.Key} 的值不能为 null。", nameof(values));
+            }
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO AppSettings (Key, Value)
+                VALUES ($key, $value)
+                ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;
+                """;
+            command.Parameters.AddWithValue("$key", pair.Key);
+            command.Parameters.AddWithValue("$value", pair.Value);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        transaction.Commit();
+    }
 }

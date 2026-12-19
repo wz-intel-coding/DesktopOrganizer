@@ -198,12 +198,13 @@ DesktopOrganizer/
 | [README.md](README.md) | 项目总览、范围、技术栈、路线图、Git 协作规范（本文件） |
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | 详细实现步骤、里程碑任务拆分、技术验证门禁、验收标准、风险与待确认事项 |
 | [docs/INTERFACES.md](docs/INTERFACES.md) | 模块边界、数据模型、数据库 DDL、核心接口定义、关键规则与 JSON 契约 |
+| [docs/M1_REVIEW.md](docs/M1_REVIEW.md) | M1 独立评审记录（完成度核查、进入 M2 前置项、执行建议与结论） |
 | [桌面整理开发.pdf](桌面整理开发.pdf) | 原始设计对话（需求与 ChatGPT 设计方案） |
 
 ## 开发环境
 
 - Windows 10 / 11 64 位
-- .NET 10 SDK
+- .NET SDK 11.0.101（由根目录 [`global.json`](global.json) 锁定；目标框架为 .NET 10 LTS 的 `net10.0` / `net10.0-windows`，运行需要 .NET 10 运行时 / 桌面运行时）
 - Visual Studio 2026（安装「.NET 桌面开发」工作负载）
 - Git；如需命令行管理 GitHub，可安装 GitHub CLI（`gh`）
 

@@ -38,6 +38,35 @@ public sealed class FileLoggerTests : IDisposable
     }
 
     [Fact]
+    public void DebugAndTrace_FollowMinimumLevel()
+    {
+        var logDirectory = _temp.Combine("logs-debug");
+        var debugLogger = new FileLogger(logDirectory, "Debug", retentionDays: 7);
+
+        debugLogger.Trace("trace 不应写入");
+        debugLogger.Debug("debug 应该写入");
+        debugLogger.Info("info 应该写入");
+
+        var logFile = Path.Combine(logDirectory, $"desktop-organizer-{DateTime.Now:yyyyMMdd}.log");
+        var content = File.ReadAllText(logFile);
+        Assert.DoesNotContain("trace 不应写入", content);
+        Assert.Contains("[DEBUG] debug 应该写入", content);
+        Assert.Contains("[INFO] info 应该写入", content);
+
+        var traceDirectory = _temp.Combine("logs-trace");
+        var traceLogger = new FileLogger(traceDirectory, "Trace", retentionDays: 7);
+        traceLogger.Trace("trace 应该写入");
+        var traceFile = Path.Combine(traceDirectory, $"desktop-organizer-{DateTime.Now:yyyyMMdd}.log");
+        Assert.Contains("[TRACE] trace 应该写入", File.ReadAllText(traceFile));
+    }
+
+    [Fact]
+    public void ParseLevel_Critical_MapsToErrorLevel()
+    {
+        Assert.Equal(FileLogger.ParseLevel("Error"), FileLogger.ParseLevel("Critical"));
+    }
+
+    [Fact]
     public void MinimumLevel_FiltersLowerLevelMessages()
     {
         var logDirectory = _temp.Combine("logs");

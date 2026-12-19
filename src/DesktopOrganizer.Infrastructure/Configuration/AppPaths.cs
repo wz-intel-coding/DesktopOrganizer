@@ -13,6 +13,8 @@ public sealed class AppPaths
 
     public string CacheDirectory => Path.Combine(RootDirectory, "cache");
 
+    public string SessionLockPath => Path.Combine(CacheDirectory, "session.lock");
+
     public AppPaths(string rootDirectory)
     {
         if (string.IsNullOrWhiteSpace(rootDirectory))
