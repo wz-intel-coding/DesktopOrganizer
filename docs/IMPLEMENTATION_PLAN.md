@@ -84,7 +84,7 @@ DesktopOrganizer/
 - `Desktop`、`Widgets` 中除视图（XAML 窗口）外，业务规则尽量下沉到 `Core.Services` 的纯函数，便于单元测试。
 - `Wallpapers` 在 V1 中仅含 `Abstractions/` 接口与空实现，以及空的 `DDW/`、`WallpaperEngine/` 目录，不注册到运行时、不提供任何 UI 入口。
 
-> 现状说明：M1（`m1-base-framework`）、M2（`m2-desktop-integration`）、M3（`m3-desktop-management`）均已完成并合并至 `main`；`DesktopOrganizer.slnx` 包含 6 个源码工程与 3 个测试工程；累计 `Core.Tests` 55 + `Desktop.Tests` 32 = 87 项测试全部通过，`dotnet build DesktopOrganizer.slnx` 0 错误 0 警告。下一阶段进入 M4（小组件功能）。
+> 现状说明：M1（`m1-base-framework`）、M2（`m2-desktop-integration`）、M3（`m3-desktop-management`）均已完成并合并至 `main`；`DesktopOrganizer.slnx` 包含 6 个源码工程与 3 个测试工程；M3 评审缺陷修复后累计 `Core.Tests` 57 + `Desktop.Tests` 34 = 91 项测试全部通过，`dotnet build DesktopOrganizer.slnx` 0 错误 0 警告。下一阶段进入 M4（小组件功能）。
 
 ## 4. 里程碑总览
 
@@ -530,6 +530,8 @@ DesktopOrganizer/
 - **M3.8 管理页面**：桌面整理页（分组列表含可见 / 折叠 / 锁定状态 + 操作 + 新建 / 自动整理 / 隐藏显示）；外观设置页（主题 + 分组标题栏颜色 + 说明）。
 - **M3.9 测试与验收**：新增 `DesktopItemClassifier` / `AutoOrganizeService` / `AutoOrganizePreviewDialog`、`DesktopFreeSlotFinder`、协调器（位置尺寸、折叠释放 / 展开、折叠期间用户移动、组内排序、可见性、外观颜色）、`DefaultGroupInitializer`、`UpdatePlacementAsync`、`ShellFileService` 等测试；累计 `Core.Tests` 55 + `Desktop.Tests` 32 = **87 项全部通过**，`dotnet build` 0 错误 0 警告。
 - **真机自验摘要**（临时测试文件已清理）：桌面整理页与外观设置页渲染正常；浅色主题切换即时生效并持久化；分组色块即时保存并更新面板；「自动整理」预览展示分类与目标分组、取消后数据库无变化；「隐藏全部分组」面板全部隐藏、重启保持隐藏、再「显示全部分组」恢复；拖动 / 缩放 / 锁定禁止拖动 / 折叠释放 / 展开收回已在 M3.2–M3.3 真机自验。系统虚拟图标占用槽位与自身移动误报问题已在 M3.3 修复。
+
+**M3 评审缺陷修复记录（2026-12-19，`fix/m3-review-defects`）**：依据 [M3_REVIEW.md](M3_REVIEW.md) 逐项核实并修复：M3-1 隐藏全部分组时 `HandleMovedIconCoreAsync` 直接返回且 `ArrangeGroupIconsCoreAsync` 增加 `_groupsVisible` 守卫；M3-2 协调器新增 `RefreshGroupsAfterExternalChangeAsync` 仅刷新自动整理受影响分组的面板与排布（不再全量重载，避免无关分组图标跳动），接口注释同步；M3-3 新增 `DefaultGroupInitializer.FindNonOverlappingBounds` 规避已有分组重叠，新建分组与自动整理创建分组均已使用。补充 4 项测试：`Core.Tests` 57 + `Desktop.Tests` 34 = **91 项全部通过**，构建 0 错误 0 警告。观察项 4.2（自动整理多行写入事务）保留后续处理。
 
 ---
 

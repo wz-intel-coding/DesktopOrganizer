@@ -93,6 +93,50 @@ public sealed class DefaultGroupInitializerTests : IAsyncLifetime
     }
 
     [Fact]
+    public void FindNonOverlappingBounds_PrefersDefaultCandidate_AndAvoidsOccupiedRects()
+    {
+        var monitor = new MonitorDescriptor(
+            @"\\.\DISPLAY1",
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1552),
+            1.5,
+            true);
+
+        // 无冲突时与默认布局 ComputeDefaultBounds 的第 candidateIndex 个位置一致
+        var defaults = DefaultGroupInitializer.ComputeDefaultBounds(monitor, 5);
+        Assert.Equal(defaults[4], DefaultGroupInitializer.FindNonOverlappingBounds(monitor, 4, Array.Empty<PixelRect>()));
+
+        // 默认候选位 (1036,36) 被用户移动过的分组占用 → 顺延到下一个不重叠空位 (1036,600)
+        var occupied = new List<PixelRect> { new(1036, 36, 480, 540) };
+        Assert.Equal(
+            new PixelRect(1036, 600, 480, 540),
+            DefaultGroupInitializer.FindNonOverlappingBounds(monitor, 4, occupied));
+
+        // 继续占用下一个位置 → 继续寻找其他不重叠空位
+        occupied.Add(new PixelRect(1036, 600, 480, 540));
+        var found = DefaultGroupInitializer.FindNonOverlappingBounds(monitor, 4, occupied);
+        Assert.DoesNotContain(occupied, rect => Overlaps(rect, found));
+    }
+
+    [Fact]
+    public void FindNonOverlappingBounds_FallsBackToDefaultCandidate_WhenNoSpaceLeft()
+    {
+        var monitor = new MonitorDescriptor(
+            @"\\.\DISPLAY1",
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1552),
+            1.5,
+            true);
+        var defaults = DefaultGroupInitializer.ComputeDefaultBounds(monitor, 4);
+        var wholeWorkArea = new List<PixelRect> { new(0, 0, 2560, 1552) };
+
+        Assert.Equal(defaults[3], DefaultGroupInitializer.FindNonOverlappingBounds(monitor, 3, wholeWorkArea));
+    }
+
+    private static bool Overlaps(PixelRect a, PixelRect b) =>
+        a.X < b.X + b.Width && a.X + a.Width > b.X && a.Y < b.Y + b.Height && a.Y + a.Height > b.Y;
+
+    [Fact]
     public void ComputeDefaultBounds_UsesWorkAreaOffsetRelativeToMonitor()
     {
         // 副屏位于主屏右侧（全局坐标非零），工作区从任务栏上方开始：返回坐标应相对显示器左上角

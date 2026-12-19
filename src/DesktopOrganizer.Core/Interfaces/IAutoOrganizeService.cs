@@ -11,6 +11,9 @@ public interface IAutoOrganizeService
     /// <summary>扫描当前未分组桌面项目并生成分类预览，不修改任何数据。</summary>
     Task<AutoOrganizePreview> PreviewAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>按预览结果执行归类：按需创建同名分组并写入归属，不移动源文件。</summary>
+    /// <summary>
+    /// 按预览结果执行归类：按需创建同名分组并写入归属记录（不移动源文件）。
+    /// 图标显示排布由调用方对受影响分组调用协调器排布（M3.6 / M3-2 修复：不再由全量重载兜底）。
+    /// </summary>
     Task ApplyAsync(AutoOrganizePreview preview, CancellationToken cancellationToken = default);
 }
