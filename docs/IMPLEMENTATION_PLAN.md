@@ -397,6 +397,7 @@ DesktopOrganizer/
   - 右键图标弹出 Windows 原生上下文菜单（剪切 / 复制 / 重命名 / 删除 / 打开 / 固定到快速访问 / 属性等完整条目）；
   - 双击图标成功打开对应文件夹资源管理器窗口。
 - **空闲资源基线**（600 ms 快照轮询 + 面板 300 ms 句柄监测，无操作 5 秒采样）：单核 CPU 约 **4.06%**，工作集约 **129.2 MB**。已超过 M5.4「空闲 CPU 平均 ≤ 1%」目标，列入 M5 优化项（候选：改用 `SHChangeNotifyRegister` 等 Shell 通知替代轮询、复用 Shell COM 会话减少枚举开销、降低轮询频率）。
+- **空闲资源优化（M3 开工前，2026-12-19，`feature/m3-desktop-management`）**：复用桌面 Shell COM 会话；`DesktopShellSession` 按 PIDL 内容缓存图标元数据（常态轮询每图标仅 `Item` + `GetItemPosition` 两次跨进程调用，仅变化项调用 `IShellItem` 解析）；轮询间隔 600 → 1200 ms、DefView 监测 300 → 1000 ms。25 秒长窗口稳态采样：单核 CPU 约 **0.56%–0.62%**（工作集约 126–128 MB），达到 D-10「空闲 CPU 平均 ≤ 1%」目标。
 - **环境限制未验证项**：
   - 双显示器 / 不同 DPI 组合 / 分辨率变化（当前仅单显示器 150% DPI；`DesktopCoordinateConverter` / `MonitorService` 逻辑与单元测试已覆盖，真实多屏行为待目标机器验证）；
   - Windows 10 兼容性（当前仅 Windows 11 26H2）。

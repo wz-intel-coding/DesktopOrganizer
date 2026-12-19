@@ -17,6 +17,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
     private readonly IAppLogger? _logger;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _watchTimer;
+    private DesktopShellSession? _session;
     private IntPtr _lastDefView;
     private Dictionary<string, DesktopIconInfo>? _lastSnapshot;
     private bool _disposed;
@@ -34,7 +35,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         _lastDefView = DesktopShellSession.FindDefView();
         _watchTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(600)
+            Interval = TimeSpan.FromMilliseconds(1200)
         };
         _watchTimer.Tick += OnWatchTick;
         _watchTimer.Start();
@@ -81,21 +82,31 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
                 Y = globalPoint.Y - viewOrigin.Y
             };
 
-            bool moved;
-            try
+            bool moved = false;
+            for (int attempt = 0; attempt < 2 && !moved; attempt++)
             {
-                using var session = DesktopShellSession.Open();
-                int hr = session.MoveItemByFilePath(filePath, viewPoint);
-                moved = hr == 0;
-                if (!moved)
+                try
                 {
-                    _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，路径：{filePath}");
+                    int hr = GetSession().MoveItemByFilePath(filePath, viewPoint);
+                    moved = hr == 0;
+                    if (!moved)
+                    {
+                        if (attempt == 1)
+                        {
+                            _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，路径：{filePath}");
+                        }
+
+                        ResetSession();
+                    }
                 }
-            }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
-            {
-                _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
-                return false;
+                catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                {
+                    ResetSession();
+                    if (attempt == 1)
+                    {
+                        _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
+                    }
+                }
             }
 
             if (moved)
@@ -129,6 +140,23 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         _disposed = true;
         _watchTimer.Stop();
         _watchTimer.Tick -= OnWatchTick;
+        ResetSession();
+    }
+
+    private DesktopShellSession GetSession() => _session ??= DesktopShellSession.Open();
+
+    private void ResetSession()
+    {
+        var session = _session;
+        _session = null;
+        try
+        {
+            session?.Dispose();
+        }
+        catch (Exception)
+        {
+            // 释放失败忽略
+        }
     }
 
     private IReadOnlyList<DesktopIconInfo> ReadIcons(CancellationToken cancellationToken)
@@ -147,8 +175,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
 
         try
         {
-            using var session = DesktopShellSession.Open();
-            var items = session.EnumerateItems();
+            var items = GetSession().EnumerateItems();
             var result = new List<DesktopIconInfo>(items.Count);
 
             foreach (var item in items)
@@ -179,7 +206,8 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            _logger?.Debug($"ReadIcons 失败：{ex.Message}");
+            ResetSession();
+            _logger?.Debug($"ReadIcons 失败（已重置桌面 Shell 会话）：{ex.Message}");
             return Array.Empty<DesktopIconInfo>();
         }
     }
@@ -196,6 +224,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         {
             var previous = _lastDefView;
             _lastDefView = currentDefView;
+            ResetSession();
             _lastSnapshot = null;
             _logger?.Warn($"检测到桌面壳层变化（Explorer 重启或重建）：old=0x{previous:X} new=0x{currentDefView:X}");
             ShellRestarted?.Invoke(this, EventArgs.Empty);

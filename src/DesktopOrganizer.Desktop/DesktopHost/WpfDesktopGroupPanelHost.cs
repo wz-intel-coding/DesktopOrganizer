@@ -39,7 +39,7 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
 
         _shellWatchTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(300)
+            Interval = TimeSpan.FromMilliseconds(1000)
         };
         _shellWatchTimer.Tick += OnShellWatchTick;
         _shellWatchTimer.Start();

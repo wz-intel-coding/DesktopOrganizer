@@ -527,4 +527,7 @@ internal static class DesktopNativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("shell32.dll")]
+    public static extern uint ILGetSize(IntPtr pidl);
 }
