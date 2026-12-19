@@ -1,0 +1,407 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using DesktopOrganizer.App.ViewModels;
+using DesktopOrganizer.Core.Interfaces;
+using DesktopOrganizer.Core.Models;
+using DesktopOrganizer.Core.Services;
+using DesktopOrganizer.Infrastructure.Configuration;
+using DesktopOrganizer.Infrastructure.Database;
+using DesktopOrganizer.Infrastructure.Logging;
+using DesktopOrganizer.Infrastructure.Windows;
+
+namespace DesktopOrganizer.App;
+
+/// <summary>
+/// 应用程序组合根与生命周期管理：
+/// 路径 → 配置 → 日志 → 单实例 → 数据库 → 服务 → ViewModel → 主窗口 → 托盘常驻。
+/// </summary>
+public partial class App : Application
+{
+    private AppPaths? _paths;
+    private JsonAppConfigurationService? _configurationService;
+    private IAppLogger? _logger;
+    private IAppSettingsService? _settingsService;
+    private ISingleInstanceService? _singleInstanceService;
+    private ITrayService? _trayService;
+    private MainWindow? _mainWindow;
+    private MainViewModel? _mainViewModel;
+    private bool _isExiting;
+    private bool _isShuttingDown;
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        try
+        {
+            await InitializeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("应用启动失败", ex);
+            MessageBox.Show(
+                $"{AppInfo.DisplayName} 启动失败：{ex.Message}",
+                AppInfo.DisplayName,
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            ShutdownSafely(1);
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try
+        {
+            _trayService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("退出时释放系统托盘失败", ex);
+        }
+
+        try
+        {
+            _singleInstanceService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("退出时释放单实例服务失败", ex);
+        }
+
+        base.OnExit(e);
+    }
+
+    private async Task InitializeAsync()
+    {
+        _paths = AppPaths.CreateDefault();
+        _paths.EnsureDirectories();
+
+        _configurationService = new JsonAppConfigurationService(_paths.ConfigPath, _paths.CacheDirectory);
+        var runtimeConfig = await _configurationService.LoadAsync();
+        _logger = new FileLogger(_paths.LogsDirectory, runtimeConfig.LogLevel, runtimeConfig.LogRetentionDays);
+        if (_configurationService.LastLoadWarning is { } warning)
+        {
+            _logger.Warn(warning);
+        }
+
+        _logger.Info($"{AppInfo.DisplayName} v{AppInfo.Version} 启动，数据目录：{_paths.RootDirectory}");
+
+        _singleInstanceService = new MutexSingleInstanceService();
+        if (!_singleInstanceService.TryAcquire())
+        {
+            _logger.Info("检测到已有实例正在运行，已发送激活请求，本进程退出");
+            ShutdownSafely(0);
+            return;
+        }
+
+        _singleInstanceService.ActivationRequested += OnActivationRequested;
+
+        var connectionFactory = new SqliteConnectionFactory(_paths.DatabasePath);
+        var databaseInitializer = new SqliteDatabaseInitializer(connectionFactory);
+        try
+        {
+            await databaseInitializer.InitializeAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("数据库初始化失败，应用退出", ex);
+            MessageBox.Show(
+                "数据库初始化失败，程序无法继续运行。\n\n" +
+                $"数据库路径：{_paths.DatabasePath}\n错误信息：{ex.Message}",
+                AppInfo.DisplayName,
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            await ExitApplicationAsync(exitCode: 1, reason: "数据库初始化失败");
+            return;
+        }
+
+        _logger.Info("SQLite 数据库初始化完成");
+
+        var settingsRepository = new SqliteAppSettingsRepository(connectionFactory);
+        _settingsService = new AppSettingsService(settingsRepository, _logger);
+        var preferences = await _settingsService.LoadAsync();
+        _logger.Info("全局配置已加载");
+
+        _trayService = new ShellTrayService(_logger);
+        _trayService.Initialize();
+        _trayService.SetLayoutLocked(preferences.LayoutLocked);
+        SubscribeTrayEvents();
+
+        _mainViewModel = new MainViewModel(
+            new DesktopOrganizeViewModel(),
+            new WidgetsViewModel(),
+            new AppearanceViewModel(),
+            new GeneralSettingsViewModel(() => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击通用设置中的退出软件")));
+        _mainWindow = new MainWindow { DataContext = _mainViewModel };
+        ApplyWindowPlacement(_mainWindow, _configurationService.Current.MainWindow);
+        _mainWindow.Closing += OnMainWindowClosing;
+        MainWindow = _mainWindow;
+        _mainWindow.Show();
+        _logger.Info("主管理窗口已显示，进入后台常驻");
+    }
+
+    private void SubscribeTrayEvents()
+    {
+        if (_trayService is null)
+        {
+            return;
+        }
+
+        _trayService.OpenCenterRequested += (_, _) => Dispatcher.InvokeAsync(ShowMainWindow);
+        _trayService.SettingsRequested += (_, _) => Dispatcher.InvokeAsync(() =>
+        {
+            ShowMainWindow();
+            _mainViewModel?.NavigateToGeneralSettings();
+        });
+        _trayService.ShowAllWidgetsRequested += (_, _) =>
+            _logger?.Info("托盘命令：显示全部桌面组件（M1 占位，暂无小组件）");
+        _trayService.HideAllWidgetsRequested += (_, _) =>
+            _logger?.Info("托盘命令：隐藏全部桌面组件（M1 占位，暂无小组件）");
+        _trayService.ToggleLayoutLockedRequested += (_, _) => _ = ToggleLayoutLockedAsync();
+        _trayService.CheckUpdateRequested += (_, _) => Dispatcher.InvokeAsync(CheckForUpdates);
+        _trayService.ExitRequested += (_, _) => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击托盘退出软件");
+    }
+
+    private void OnActivationRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.InvokeAsync(ShowMainWindow);
+    }
+
+    private void ShowMainWindow()
+    {
+        if (_mainWindow is null)
+        {
+            return;
+        }
+
+        if (!_mainWindow.IsVisible)
+        {
+            _mainWindow.Show();
+        }
+
+        if (_mainWindow.WindowState == WindowState.Minimized)
+        {
+            _mainWindow.WindowState = WindowState.Normal;
+        }
+
+        _mainWindow.Activate();
+        _mainWindow.Topmost = true;
+        _mainWindow.Topmost = false;
+        _mainWindow.Focus();
+        _logger?.Info("显示主管理窗口");
+    }
+
+    private void OnMainWindowClosing(object? sender, CancelEventArgs e)
+    {
+        if (_isExiting || _isShuttingDown)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        _mainWindow?.Hide();
+        _logger?.Info("管理窗口已隐藏到系统托盘，后台继续运行");
+    }
+
+    private async Task ToggleLayoutLockedAsync()
+    {
+        if (_settingsService is null || _trayService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var preferences = await _settingsService.LoadAsync();
+            preferences.LayoutLocked = !preferences.LayoutLocked;
+            await _settingsService.SaveAsync(preferences);
+            _trayService.SetLayoutLocked(preferences.LayoutLocked);
+            _logger?.Info($"锁定桌面布局：{(preferences.LayoutLocked ? "已开启" : "已关闭")}");
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("切换锁定桌面布局状态失败", ex);
+        }
+    }
+
+    private void CheckForUpdates()
+    {
+        var result = MessageBox.Show(
+            $"当前版本：v{AppInfo.Version}\n\n将打开 GitHub Releases 页面查看最新版本，是否继续？",
+            $"{AppInfo.DisplayName} - 检查更新",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Information);
+        if (result != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(AppInfo.ReleasesUrl) { UseShellExecute = true });
+            _logger?.Info($"已打开 GitHub Releases 页面：{AppInfo.ReleasesUrl}");
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("打开 GitHub Releases 页面失败", ex);
+            MessageBox.Show(
+                "无法打开浏览器，请手动访问：\n" + AppInfo.ReleasesUrl,
+                AppInfo.DisplayName,
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task ExitApplicationAsync(int exitCode, string reason)
+    {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        _isExiting = true;
+        _isShuttingDown = true;
+        _logger?.Info($"开始退出应用：{reason}");
+
+        try
+        {
+            await SaveWindowPlacementAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("退出前保存窗口位置失败", ex);
+        }
+
+        try
+        {
+            _trayService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放系统托盘失败", ex);
+        }
+
+        try
+        {
+            _singleInstanceService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放单实例服务失败", ex);
+        }
+
+        _logger?.Info("应用正常退出");
+        Shutdown(exitCode);
+    }
+
+    private async Task SaveWindowPlacementAsync()
+    {
+        if (_configurationService is null)
+        {
+            return;
+        }
+
+        var config = _configurationService.Current;
+        config.MainWindow = CaptureWindowPlacement();
+        await _configurationService.SaveAsync(config);
+    }
+
+    private MainWindowPlacement? CaptureWindowPlacement()
+    {
+        if (_mainWindow is null)
+        {
+            return _configurationService?.Current.MainWindow;
+        }
+
+        var bounds = _mainWindow.WindowState == WindowState.Normal
+            ? new Rect(_mainWindow.Left, _mainWindow.Top, _mainWindow.Width, _mainWindow.Height)
+            : _mainWindow.RestoreBounds;
+        return new MainWindowPlacement
+        {
+            Left = bounds.Left,
+            Top = bounds.Top,
+            Width = bounds.Width,
+            Height = bounds.Height,
+            IsMaximized = _mainWindow.WindowState == WindowState.Maximized
+        };
+    }
+
+    private static void ApplyWindowPlacement(Window window, MainWindowPlacement? placement)
+    {
+        if (placement is null)
+        {
+            return;
+        }
+
+        if (placement.Width >= window.MinWidth)
+        {
+            window.Width = placement.Width;
+        }
+
+        if (placement.Height >= window.MinHeight)
+        {
+            window.Height = placement.Height;
+        }
+
+        if (IsWindowPositionVisible(placement))
+        {
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = placement.Left;
+            window.Top = placement.Top;
+        }
+
+        if (placement.IsMaximized)
+        {
+            window.WindowState = WindowState.Maximized;
+        }
+    }
+
+    private static bool IsWindowPositionVisible(MainWindowPlacement placement)
+    {
+        if (double.IsNaN(placement.Left) || double.IsNaN(placement.Top) ||
+            double.IsInfinity(placement.Left) || double.IsInfinity(placement.Top))
+        {
+            return false;
+        }
+
+        const double minVisible = 80;
+        var virtualLeft = SystemParameters.VirtualScreenLeft;
+        var virtualTop = SystemParameters.VirtualScreenTop;
+        var virtualRight = virtualLeft + SystemParameters.VirtualScreenWidth;
+        var virtualBottom = virtualTop + SystemParameters.VirtualScreenHeight;
+        return placement.Left + minVisible <= virtualRight &&
+               placement.Left + placement.Width - minVisible >= virtualLeft &&
+               placement.Top + minVisible <= virtualBottom &&
+               placement.Top + placement.Height - minVisible >= virtualTop;
+    }
+
+    private void ShutdownSafely(int exitCode)
+    {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _isShuttingDown = true;
+        _isExiting = true;
+        try
+        {
+            _trayService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放系统托盘失败", ex);
+        }
+
+        try
+        {
+            _singleInstanceService?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放单实例服务失败", ex);
+        }
+
+        Shutdown(exitCode);
+    }
+}

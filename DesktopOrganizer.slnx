@@ -1,3 +1,15 @@
 <Solution>
-  <Project Path="DesktopOrganizer.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/DesktopOrganizer.App/DesktopOrganizer.App.csproj" />
+    <Project Path="src/DesktopOrganizer.Core/DesktopOrganizer.Core.csproj" />
+    <Project Path="src/DesktopOrganizer.Desktop/DesktopOrganizer.Desktop.csproj" />
+    <Project Path="src/DesktopOrganizer.Infrastructure/DesktopOrganizer.Infrastructure.csproj" />
+    <Project Path="src/DesktopOrganizer.Wallpapers/DesktopOrganizer.Wallpapers.csproj" />
+    <Project Path="src/DesktopOrganizer.Widgets/DesktopOrganizer.Widgets.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Core.Tests/Core.Tests.csproj" />
+    <Project Path="tests/Desktop.Tests/Desktop.Tests.csproj" />
+    <Project Path="tests/Widgets.Tests/Widgets.Tests.csproj" />
+  </Folder>
 </Solution>
