@@ -284,6 +284,56 @@ public sealed class DesktopLayoutCoordinatorTests
         Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
     }
 
+    [Fact]
+    public async Task MovedIcon_WhenGroupsHidden_DoesNotChangeMembershipOrMoveIcon()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\free.txt", 35, 2);
+        harness.AddIcon(@"C:\D\member.txt", 150, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\member.txt", "member.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        await harness.Coordinator.SetAllGroupsVisibleAsync(false);
+        Assert.Equal(group.Id, (await harness.ItemService.GetByFilePathAsync(@"C:\D\member.txt"))!.GroupId);
+
+        // M3-1：隐藏全部分组后，用户把未分组图标拖到原分组区域 → 不应写入归属，也不应自动移动图标
+        harness.IconHost.SimulateUserMove(@"C:\D\free.txt", 1400, 800);
+        await Task.Delay(50);
+        Assert.Null(await harness.ItemService.GetByFilePathAsync(@"C:\D\free.txt"));
+        Assert.Equal((1400, 800), harness.IconHost.GetPosition(@"C:\D\free.txt"));
+
+        // 隐藏状态下移动已归属（已释放到自由区）的图标 → 归属保留、位置以用户最后位置为准、不会被拉回内容区
+        harness.IconHost.SimulateUserMove(@"C:\D\member.txt", 600, 900);
+        await Task.Delay(50);
+        var member = await harness.ItemService.GetByFilePathAsync(@"C:\D\member.txt");
+        Assert.NotNull(member);
+        Assert.Equal(group.Id, member.GroupId);
+        Assert.Equal((600, 900), harness.IconHost.GetPosition(@"C:\D\member.txt"));
+    }
+
+    [Fact]
+    public async Task RefreshGroupsAfterExternalChange_ShowsAndArrangesOnlySpecifiedGroups()
+    {
+        using var harness = new CoordinatorHarness();
+        var existing = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        harness.AddIcon(@"C:\D\b.txt", 150, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", existing.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // M3-2：模拟外部服务（自动整理）直接创建新分组并写入归属，不经协调器
+        var newGroup = await harness.GroupService.CreateGroupAsync("文档", MonitorId, new PixelRect(400, 300, 780, 540));
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\b.txt", "b.txt", newGroup.Id);
+
+        await harness.Coordinator.RefreshGroupsAfterExternalChangeAsync(new[] { newGroup.Id });
+
+        Assert.True(harness.PanelHost.Panels.ContainsKey(newGroup.Id));
+        Assert.Equal((495, 470), harness.IconHost.GetPosition(@"C:\D\b.txt"));
+        // 未受影响分组图标保持原位置（未发生全量重载重排）
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
         for (int i = 0; i < 100; i++)

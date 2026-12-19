@@ -107,8 +107,15 @@ public sealed class AutoOrganizeService : IAutoOrganizeService
                 string.Equals(item.Name, targetName, StringComparison.OrdinalIgnoreCase));
             if (group is null)
             {
-                // D-1 / D-8：目标分组不存在时自动创建（同名已存在则复用），新分组落在默认布局的下一位置
-                var bounds = DefaultGroupInitializer.ComputeDefaultBounds(monitor, groups.Count + 1)[^1];
+                // D-1 / D-8：目标分组不存在时自动创建（同名已存在则复用）；M3-3：落点规避已有分组避免重叠
+                var existingRects = groups
+                    .Where(item => string.Equals(item.MonitorId, monitor.MonitorId, StringComparison.OrdinalIgnoreCase))
+                    .Select(item => new PixelRect(item.X, item.Y, item.Width, item.Height))
+                    .ToList();
+                var bounds = DefaultGroupInitializer.FindNonOverlappingBounds(
+                    monitor,
+                    existingRects.Count,
+                    existingRects);
                 group = await _groupService.CreateGroupAsync(targetName, monitor.MonitorId, bounds, cancellationToken);
                 groups = await _groupService.GetGroupsAsync(cancellationToken);
                 _logger?.Info($"自动整理：已创建分类分组 {targetName}");

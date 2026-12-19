@@ -123,8 +123,12 @@ public partial class DesktopOrganizeViewModel : ObservableObject
         {
             var monitor = _monitorService.GetPrimaryMonitor();
             var groups = await _groupService.GetGroupsAsync();
-            // 复用默认布局算法：取「已有数量 + 1」布局的最后一个位置作为新分组落点
-            var bounds = DefaultGroupInitializer.ComputeDefaultBounds(monitor, groups.Count + 1)[^1];
+            // M3-3：优先默认布局下一位置，若与已有分组重叠则寻找其他不重叠空位
+            var existingRects = groups
+                .Where(group => string.Equals(group.MonitorId, monitor.MonitorId, StringComparison.OrdinalIgnoreCase))
+                .Select(group => new PixelRect(group.X, group.Y, group.Width, group.Height))
+                .ToList();
+            var bounds = DefaultGroupInitializer.FindNonOverlappingBounds(monitor, existingRects.Count, existingRects);
             await _coordinator.CreateGroupAsync(input.Trim(), monitor.MonitorId, bounds);
         }
         catch (Exception ex)
@@ -256,7 +260,19 @@ public partial class DesktopOrganizeViewModel : ObservableObject
             }
 
             await _autoOrganizeService.ApplyAsync(preview);
-            await _coordinator.ReloadAndApplyAsync(force: true);
+
+            // M3-2：只刷新本次归类涉及的目标分组面板与排布，避免全量重载导致无关分组图标跳动
+            var targetNames = preview.Categories
+                .Select(category => string.IsNullOrWhiteSpace(category.TargetGroupName)
+                    ? DesktopItemClassifier.GetTargetGroupName(category.Category)
+                    : category.TargetGroupName)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var affectedGroupIds = (await _groupService.GetGroupsAsync())
+                .Where(group => targetNames.Contains(group.Name))
+                .Select(group => group.Id)
+                .ToList();
+            await _coordinator.RefreshGroupsAfterExternalChangeAsync(affectedGroupIds);
+
             await RefreshAsync();
             StatusMessage = "自动整理已完成（仅更新归属与图标位置，未移动源文件）。";
         }

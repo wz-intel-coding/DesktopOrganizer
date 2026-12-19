@@ -385,6 +385,55 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         GroupsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// M3-2：外部服务（如自动整理）直接通过分组服务创建分组 / 写入归属后，只刷新受影响分组的面板与图标排布，
+    /// 不重建其他分组面板、不重排无关分组图标（避免全量重载导致无关图标跳动）。
+    /// </summary>
+    public async Task RefreshGroupsAfterExternalChangeAsync(
+        IReadOnlyList<string> groupIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || groupIds.Count == 0)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var groups = await _groupService.GetGroupsAsync(cancellationToken);
+            foreach (var groupId in groupIds)
+            {
+                var group = groups.FirstOrDefault(item => string.Equals(item.Id, groupId, StringComparison.Ordinal));
+                if (group is null)
+                {
+                    continue;
+                }
+
+                if (_groupsVisible)
+                {
+                    await _panelHost.ShowPanelAsync(ToPanelDescriptor(group), cancellationToken);
+                    if (!group.IsCollapsed)
+                    {
+                        var icons = await _iconHost.GetIconsAsync(cancellationToken);
+                        await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private async Task<DesktopGroup?> RefreshPanelCoreAsync(string groupId, CancellationToken cancellationToken)
     {
         var group = (await _groupService.GetGroupsAsync(cancellationToken))
@@ -546,6 +595,12 @@ public sealed class DesktopLayoutCoordinator : IDisposable
 
     private async Task HandleMovedIconCoreAsync(string filePath, IReadOnlyList<DesktopIconInfo> icons)
     {
+        if (!_groupsVisible)
+        {
+            // M3-1：隐藏全部分组时面板不可见，用户只是在自由区整理图标，不应触发任何归属变更或图标移动
+            return;
+        }
+
         var icon = icons.FirstOrDefault(item =>
             string.Equals(item.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
         if (icon is null)
@@ -594,7 +649,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         IReadOnlyList<DesktopIconInfo> icons,
         CancellationToken cancellationToken = default)
     {
-        if (group.IsCollapsed)
+        if (!_groupsVisible || group.IsCollapsed)
         {
             return;
         }

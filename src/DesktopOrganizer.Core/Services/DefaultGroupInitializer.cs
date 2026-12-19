@@ -123,4 +123,78 @@ public sealed class DefaultGroupInitializer
 
         return result;
     }
+
+    /// <summary>
+    /// M3-3：为新分组寻找不与已有分组重叠的落点（相对所属显示器左上角的物理像素）。
+    /// 优先尝试默认布局序列的第 candidateIndex 个位置；若与已有分组相交，则按默认布局顺序向后并回绕寻找第一个不重叠位置；
+    /// 若工作区已排满无法避免重叠，则回退到默认候选位置（调用方可记录告警）。
+    /// </summary>
+    public static PixelRect FindNonOverlappingBounds(
+        MonitorDescriptor monitor,
+        int candidateIndex,
+        IReadOnlyList<PixelRect> existingRects)
+    {
+        ArgumentNullException.ThrowIfNull(monitor);
+        ArgumentNullException.ThrowIfNull(existingRects);
+        if (candidateIndex < 0)
+        {
+            candidateIndex = 0;
+        }
+
+        var scale = monitor.DpiScale > 0 ? monitor.DpiScale : 1.0;
+        var width = Math.Max(1, (int)Math.Round(DefaultWidthDip * scale));
+        var height = Math.Max(1, (int)Math.Round(DefaultHeightDip * scale));
+        var margin = (int)Math.Round(EdgeMarginDip * scale);
+        var gap = (int)Math.Round(GroupGapDip * scale);
+
+        var workLeft = monitor.WorkArea.X - monitor.Bounds.X;
+        var workTop = monitor.WorkArea.Y - monitor.Bounds.Y;
+        var workRight = workLeft + monitor.WorkArea.Width;
+        var workBottom = workTop + monitor.WorkArea.Height;
+
+        var candidates = new List<PixelRect>();
+        var maxColumns = Math.Max(1, (workRight - workLeft + gap) / (width + gap));
+        for (int column = 0; column < maxColumns; column++)
+        {
+            var x = workRight - margin - width - column * (width + gap);
+            if (x < workLeft)
+            {
+                break;
+            }
+
+            for (int row = 0; ; row++)
+            {
+                var y = workTop + margin + row * (height + gap);
+                if (y + height > workBottom)
+                {
+                    break;
+                }
+
+                candidates.Add(new PixelRect(x, y, width, height));
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return ComputeDefaultBounds(monitor, candidateIndex + 1)[^1];
+        }
+
+        var start = Math.Min(candidateIndex, candidates.Count - 1);
+        for (int offset = 0; offset < candidates.Count; offset++)
+        {
+            var candidate = candidates[(start + offset) % candidates.Count];
+            if (!existingRects.Any(existing => Intersects(candidate, existing)))
+            {
+                return candidate;
+            }
+        }
+
+        return candidates[start];
+    }
+
+    private static bool Intersects(PixelRect a, PixelRect b) =>
+        a.X < b.X + b.Width &&
+        a.X + a.Width > b.X &&
+        a.Y < b.Y + b.Height &&
+        a.Y + a.Height > b.Y;
 }
