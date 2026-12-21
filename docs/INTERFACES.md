@@ -13,7 +13,7 @@
 | `DesktopOrganizer.Desktop` | `DesktopOrganizer.Desktop` | 桌面分组显示层、桌面图标同步、Shell COM 集成 | WPF（仅分组面板视图与宿主窗口）、Win32 / Shell COM（仅 `ShellIntegration`） |
 | `DesktopOrganizer.Widgets` | `DesktopOrganizer.Widgets` | 时钟、日历组件、组件宿主与管理 | WPF（仅组件视图与宿主窗口）、`System.Text.Json` |
 | `DesktopOrganizer.Infrastructure` | `DesktopOrganizer.Infrastructure` | SQLite 数据库、JSON 配置、日志、Windows 系统能力（单实例、托盘、文件监控、显示器、开机启动） | Win32 / P/Invoke、SQLite、`System.Text.Json` |
-| `DesktopOrganizer.Wallpapers` | `DesktopOrganizer.Wallpapers` | 壁纸扩展接口与空实现（V1 不启用） | 纯 C# |
+| `DesktopOrganizer.Wallpapers` | `DesktopOrganizer.Wallpapers` | 壁纸扩展（M6 起启用：DDW 动态壁纸、Wallpaper Engine 本地资源管理、壁纸管理器） | `System.Text.Json`、Win32 / COM（仅 `Windows/`） |
 
 依赖方向与隔离规则：
 
@@ -717,6 +717,8 @@ public interface IAppSettingsRepository
 
 ### 5.6 壁纸预留接口（`DesktopOrganizer.Wallpapers.Abstractions`）
 
+> **M6 更新**：壁纸模块已在 M6 实现并注册到运行时（`DdwWallpaperProvider`、`WallpaperEngineProvider`、`WallpaperManager`），`NullWallpaperProvider` 空实现已在 M6 评审修复（M6-2）中移除；最新接口与实现见第 8 节。以下为 V1 预留阶段的原始设计，保留作历史记录。
+
 V1 只定义接口与空实现，不注册到运行时、不暴露 UI；`DDW/`、`WallpaperEngine/` 目录先保留为空。
 
 ```csharp
@@ -945,6 +947,8 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 
 ### 6.10 壁纸模块预留说明
 
+> **M6 更新**：壁纸模块已在 M6 启用，见第 8 节；`NullWallpaperProvider` 已移除。以下为 V1 预留阶段的原始约定。
+
 - V1 只创建 `DesktopOrganizer.Wallpapers` 工程，包含 `Abstractions/IWallpaperProvider.cs`、`NullWallpaperProvider`，以及空的 `DDW/`、`WallpaperEngine/` 目录。
 - V1 不在 `App` 中注册任何 `IWallpaperProvider` 实现，不显示壁纸相关菜单或页面，不引用 Wallpaper Engine 可执行文件，不访问 Steam 目录。
 - 后续扩展只新增 Provider 实现与对应 UI，不修改 `DesktopOrganizer.Core` 的分组、组件与存储结构。
@@ -978,7 +982,7 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `IAppLogger` | `FileLogger` | `Infrastructure/Logging` | M1 |
 | `IDatabaseInitializer` | `SqliteDatabaseInitializer` | `Infrastructure/Database` | M1 |
 | 4 个仓储接口 | `SqliteDesktopGroupRepository` 等 | `Infrastructure/Database` | M1 |
-| `IWallpaperProvider` | `NullWallpaperProvider`（空实现）；`DdwWallpaperProvider`、`WallpaperEngineProvider`（M6 已实现） | `Wallpapers/Abstractions`、`Wallpapers/Ddw`、`Wallpapers/WallpaperEngine` | M1 占位 / M6 |
+| `IWallpaperProvider` | `DdwWallpaperProvider`、`WallpaperEngineProvider`（M6 已实现；`NullWallpaperProvider` 空实现已在 M6 评审修复中移除） | `Wallpapers/Abstractions`、`Wallpapers/Ddw`、`Wallpapers/WallpaperEngine` | M1 占位 / M6 |
 | `IDesktopWallpaperService` | `WindowsDesktopWallpaperService`（M6：`IDesktopWallpaper` COM + `SystemParametersInfo` 回退） | `Wallpapers/Windows` | M6 |
 | 壁纸管理器 | `WallpaperManager`（M6：DDW 状态持久化、启动恢复、定时切换、删除） | `Wallpapers` | M6 |
 
@@ -992,6 +996,6 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `IDesktopWallpaperService` | `src/DesktopOrganizer.Wallpapers/Abstractions/IDesktopWallpaperService.cs` | `SetWallpaper(imagePath, monitorId)` / `GetWallpaper(monitorId)`，`monitorId=null` 表示全部显示器 |
 | `DdwThemeParser` / `DdwTimeSelector` | `src/DesktopOrganizer.Wallpapers/Ddw/` | 解析 `.ddw`（ZIP + JSON + 通配图片）；按本地固定时段选图并计算下次切换时间（日出 06–09、白天 09–17、日落 17–19、夜间 19–06） |
 | `DdwWallpaperProvider` | `src/DesktopOrganizer.Wallpapers/Ddw/DdwWallpaperProvider.cs` | 导入 / 扫描 / 应用（按时间提取图片并设置桌面）/ 删除本地 DDW 主题库 |
-| `WallpaperEngineScanner` / `WallpaperEngineProvider` | `src/DesktopOrganizer.Wallpapers/WallpaperEngine/` | 定位 Steam 库并扫描 `steamapps/workshop/content/431960` 下 `project.json`；应用时调用 `wallpaper64.exe -control openWallpaper -file "<project.json>"` |
+| `WallpaperEngineScanner` / `WallpaperEngineProvider` | `src/DesktopOrganizer.Wallpapers/WallpaperEngine/` | 定位 Steam 库并扫描 `steamapps/workshop/content/431960` 下 `project.json`；预览图路径经归一化校验必须位于资源目录内（M6-1）；应用时调用 `wallpaper64.exe -control openWallpaper -file "<project.json>"` |
 | `WallpaperManager` | `src/DesktopOrganizer.Wallpapers/WallpaperManager.cs` | 聚合两类提供者；状态持久化 `wallpapers/state.json`；DDW 启动恢复与定时切换（`Timer`） |
 | 本地存储 | `%AppData%\DesktopOrganizer\` | `wallpapers/ddw/`（DDW 主题库：支持平铺 `.ddw`、子文件夹内 `.ddw`、解压后的 `theme.json` 主题文件夹，递归扫描）、`wallpapers/wallpaper-engine/`（本地 Wallpaper Engine 壁纸库：每张壁纸一个文件夹，内含 `project.json`，与 Steam 创意工坊合并扫描且本地优先）、`wallpapers/state.json`（当前激活壁纸）、`cache/wallpapers/ddw/`（预览与当前提取图片） |

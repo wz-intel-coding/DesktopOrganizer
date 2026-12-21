@@ -76,7 +76,7 @@
                                Style="{StaticResource MutedTextStyle}"
                                TextWrapping="Wrap"
                                Margin="0,6,0,0" />
-                    <TextBlock Text="DDW 主题按本地固定时段自动切换：日出 06:00–08:59、白天 09:00–16:59、日落 17:00–18:59、夜间 19:00–05:59；各时段内按经过时间顺序使用对应图片。Wallpaper Engine 壁纸由官方 wallpaper64.exe 负责播放。"
+                    <TextBlock Text="DDW 主题按本地固定时段自动切换（使用固定时段，不按地理位置计算真实日出日落）：日出 06:00–08:59、白天 09:00–16:59、日落 17:00–18:59、夜间 19:00–05:59；各时段内按经过时间顺序使用对应图片。Wallpaper Engine 壁纸由官方 wallpaper64.exe 负责播放。"
                                Style="{StaticResource MutedTextStyle}"
                                TextWrapping="Wrap"
                                Margin="0,6,0,0" />

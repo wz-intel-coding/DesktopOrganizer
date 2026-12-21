@@ -53,6 +53,31 @@ public sealed class WallpaperManagerTests
     }
 
     [Fact]
+    public async Task Dispose_ClearsStateChangedSubscribers()
+    {
+        using var temp = new TempDirectory();
+        var sourceDir = temp.Combine("source");
+        var libraryDir = temp.Combine("library");
+        var cacheDir = temp.Combine("cache");
+        var statePath = temp.Combine("state.json");
+        Directory.CreateDirectory(sourceDir);
+        var sourcePath = DdwTestArchive.CreateStandardTheme(sourceDir, "DisposeTheme.ddw");
+        var wallpaperService = new FakeDesktopWallpaperService();
+
+        var manager = CreateManager(libraryDir, cacheDir, statePath, wallpaperService);
+        var raisedCount = 0;
+        manager.StateChanged += (_, _) => raisedCount++;
+
+        var imported = await manager.ImportDdwAsync(sourcePath);
+        Assert.Equal(1, raisedCount);
+
+        manager.Dispose();
+        await manager.ApplyAsync(imported);
+
+        Assert.Equal(1, raisedCount);
+    }
+
+    [Fact]
     public async Task RestoreActive_ClearsMissingThemeState()
     {
         using var temp = new TempDirectory();

@@ -96,9 +96,9 @@ DesktopOrganizer/
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 已完成（`m4-widgets`） |
 | M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 已完成并发布 `v1.0.0`（2026-12-21）：M5.1–M5.7 全部实现；安装包 `DesktopOrganizer-Setup-1.0.0.exe` 通过本机单屏及 Win10 虚拟机安装 / 启动 / 卸载实测；自动整理面板扩展、虚拟图标（回收站）参与整理 / 随分组移动、拖动分组框图标实时跟随已实现；Win11 主机外接显示器双屏启动、跨屏拖动实时跟随、副屏 100% 网格、副屏断开迁移与恢复、分辨率钳制均实测通过（修复 4 个多屏缺陷）；切换主显示器、动态缩放比例、锁屏唤醒、UAC、其它桌面工具共存等作为已知未验证环境项记录 |
-| M6 | 阶段六 | 壁纸扩展（v1.1.0） | 后续 | M5 | 已完成并发布 `v1.1.0`（2026-12-21）：M6.1 DDW 动态壁纸、M6.2 Wallpaper Engine 本地资源管理已实现并接入「壁纸」管理页，统一本地壁纸库目录（`wallpapers\ddw` 支持平铺 `.ddw` / 子文件夹 `.ddw` / 解压后的 `theme.json` 主题文件夹；`wallpapers\wallpaper-engine` 支持本地 Wallpaper Engine 壁纸文件夹并与 Steam 创意工坊合并扫描），新增 25 项 Wallpapers.Tests（全量 148 项通过）；已用真实 DDW 主题（Big Sur #1、Dynamic 7、Peak）与本地 Wallpaper Engine 创意工坊 95 个资源实测；已合并 `main`、打附注标签 `v1.1.0` 并创建 GitHub Release（`DesktopOrganizer-Setup-1.1.0.exe`）；M6.3 其他小组件待后续 |
+| M6 | 阶段六 | 壁纸扩展（v1.1.0） | 后续 | M5 | 已完成并发布 `v1.1.0`（2026-12-21）：M6.1 DDW 动态壁纸、M6.2 Wallpaper Engine 本地资源管理已实现并接入「壁纸」管理页，统一本地壁纸库目录（`wallpapers\ddw` 支持平铺 `.ddw` / 子文件夹 `.ddw` / 解压后的 `theme.json` 主题文件夹；`wallpapers\wallpaper-engine` 支持本地 Wallpaper Engine 壁纸文件夹并与 Steam 创意工坊合并扫描），新增 25 项 Wallpapers.Tests（全量 148 项通过）；已用真实 DDW 主题（Big Sur #1、Dynamic 7、Peak）与本地 Wallpaper Engine 创意工坊 95 个资源实测；已合并 `main`、打附注标签 `v1.1.0` 并创建 GitHub Release（`DesktopOrganizer-Setup-1.1.0.exe`）；M6 评审缺陷 M6-1~M6-4 已修复并合并 `main`、打附注标签 `v1.1.1` 并创建 GitHub Release（全量 150 项测试通过，`DesktopOrganizer-Setup-1.1.1.exe`）；M6.3 其他小组件待后续 |
 
-里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`、`v1.0.1`、`v1.1.0`。
+里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`、`v1.0.1`、`v1.1.0`、`v1.1.1`。
 
 ---
 
@@ -778,6 +778,7 @@ DesktopOrganizer/
   - 真实素材：从 WinDynamicDesktop 主题目录获取免费 DDW 主题 `Big Sur #1`（5K，16 张图片，157 MB），把本机 WinDynamicDesktop 的 `Dynamic 7` 主题打包为 `.ddw`，并将本机 WinDynamicDesktop 的 `Peak` 主题文件夹直接作为解压主题测试；本机 Wallpaper Engine 创意工坊库扫描到 95 个本地资源；
   - 实测：按统一壁纸库目录放置「平铺 `Big Sur #1.ddw` + 子文件夹 `FolderTheme\Dynamic7.ddw` + 解压文件夹 `Peak` + 本地 `wallpaper-engine\2577752128`（与 Steam 库同 Id，验证本地优先覆盖）」，壁纸页正确显示 3 个 DDW + 95 个 Wallpaper Engine 资源（本地路径生效）；「打开壁纸文件夹」按钮成功打开 `wallpapers` 资源管理器窗口；应用解压文件夹主题 `Peak` 后 Windows 实际桌面壁纸切换为 `Peak_active_1.jpg`、状态文件保存为 `Peak`；重启应用自动恢复 DDW 主题并重新设置当前时段壁纸；应用 Wallpaper Engine 资源成功启动 `wallpaper64.exe` 并传入 `-control openWallpaper -file` 参数；测试结束后已恢复原桌面壁纸并清理测试数据。
   - 测试素材保存在 `.workbuddy\wallpapers\ddw`（已 gitignore，仅本地测试使用，未提交仓库）。
+- **M6 评审缺陷修复（2026-12-21，`fix/m6-review-defects`）**：依据 [M6_REVIEW.md](M6_REVIEW.md) 逐项核实并修复：**M6-1（中）** `WallpaperEngineScanner` 新增 `ResolvePreviewPath`，对第三方 `project.json` 的 `preview` 字段归一化后校验仍位于资源目录内（拒绝相对越界与绝对路径），非法或不存在返回 `null`；**M6-2（中）** 更新 `IWallpaperProvider` 接口注释为 M6 已启用状态，删除无引用的 `NullWallpaperProvider` 空实现，同步修正 `INTERFACES.md` 说明；**M6-3（中）** `WallpaperManager.Dispose()` 清理 `StateChanged` 订阅者，`WallpapersViewModel` 实现 `IDisposable` 并在 `App.xaml.cs` 三处退出路径中先于管理器释放；**M6-4（低）** 壁纸页说明补充「使用固定时段，不按地理位置计算真实日出日落」。新增 2 项测试（预览图路径越界 / 绝对路径拒绝、Dispose 清理 StateChanged 订阅者）；全量测试 `Core.Tests` 59 + `Desktop.Tests` 52 + `Wallpapers.Tests` 27 + `Widgets.Tests` 12 = **150 项全部通过**，构建 0 错误 0 警告。观察项 4.1（异常元数据去重排序）、4.2（递归删除确认框显示完整路径）按评审建议保留记录，不在本次修复范围；M6.3 前置障碍（`WidgetWindow` 的 `WS_EX_NOACTIVATE` 使便签 / 待办无法输入）待 M6.3 开工前决策。**2026-12-21 已合并 `main`、打附注标签 `v1.1.1` 并创建 GitHub Release**（版本号同步升至 1.1.1，安装脚本输出名更新为 `DesktopOrganizer-Setup-1.1.1.exe`）。
 
 #### M6 验收标准
 

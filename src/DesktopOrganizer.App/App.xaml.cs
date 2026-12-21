@@ -88,6 +88,7 @@ public partial class App : Application
         DisposeDesktopLayer();
         try
         {
+            _wallpapersViewModel?.Dispose();
             _wallpaperManager?.Dispose();
         }
         catch (Exception ex)
@@ -702,6 +703,7 @@ public partial class App : Application
 
         try
         {
+            _wallpapersViewModel?.Dispose();
             _wallpaperManager?.Dispose();
         }
         catch (Exception ex)
@@ -834,6 +836,7 @@ public partial class App : Application
         }
 
         DisposeDesktopLayer();
+        _wallpapersViewModel?.Dispose();
         _wallpaperManager?.Dispose();
 
         try
