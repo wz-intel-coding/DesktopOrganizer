@@ -32,6 +32,10 @@ public sealed class DesktopLayoutCoordinator : IDisposable
     private bool _liveBoundsPending;
     private bool _liveBoundsProcessing;
 
+    // 显示器拓扑 / 分辨率 / DPI 变化期间（系统会自动搬移跨屏或越界图标）抑制图标移动 / 删除事件，避免被误判为用户拖动
+    private string _lastKnownMonitorSignature = string.Empty;
+    private DateTime _suppressIconMoveUntilUtc = DateTime.MinValue;
+
     public DesktopLayoutCoordinator(
         IDesktopGroupService groupService,
         IDesktopItemService itemService,
@@ -85,6 +89,10 @@ public sealed class DesktopLayoutCoordinator : IDisposable
 
             var preferences = await _settingsService.LoadAsync(cancellationToken);
             _groupsVisible = preferences.GroupsVisible;
+            if (_lastKnownMonitorSignature.Length == 0)
+            {
+                _lastKnownMonitorSignature = BuildMonitorSignature(_monitorService.GetMonitors());
+            }
 
             var iconsByKey = BuildIconMap(icons);
             var groupIds = groups.Select(group => group.Id).ToHashSet(StringComparer.Ordinal);
@@ -487,6 +495,8 @@ public sealed class DesktopLayoutCoordinator : IDisposable
 
     private void OnMonitorsChanged(object? sender, EventArgs e)
     {
+        // 显示器热插拔 / 分辨率变化时系统会先自动搬移跨屏图标，抑制窗口内忽略这些系统位移
+        _suppressIconMoveUntilUtc = DateTime.UtcNow.AddSeconds(2);
         _ = HandleMonitorsChangedAsync();
     }
 
@@ -545,6 +555,13 @@ public sealed class DesktopLayoutCoordinator : IDisposable
 
             // 2) 迁移缺失显示器的分组 + 3) 钳制越界分组
             groups = await _groupService.GetGroupsAsync(cancellationToken);
+            var icons = await _iconHost.GetIconsAsync(cancellationToken);
+            var iconMap = BuildIconMap(icons);
+            var allItems = await _itemService.GetAllAsync(cancellationToken);
+            var primaryGroupRects = groups
+                .Where(group => string.Equals(group.MonitorId, primary.MonitorId, StringComparison.OrdinalIgnoreCase))
+                .Select(group => new PixelRect(group.X, group.Y, group.Width, group.Height))
+                .ToList();
             foreach (var group in groups)
             {
                 var bounds = new PixelRect(group.X, group.Y, group.Width, group.Height);
@@ -553,8 +570,16 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 if (monitor is null)
                 {
                     _missingMonitorPlacements[group.Id] = new SavedGroupPlacement(group.MonitorId, bounds);
-                    var migrated = ClampGroupBounds(primary, bounds);
+                    var migrated = ComputeMigratedBounds(
+                        group,
+                        bounds,
+                        primary,
+                        primaryGroupRects,
+                        icons,
+                        iconMap,
+                        allItems);
                     await _groupService.UpdatePlacementAsync(group.Id, primary.MonitorId, migrated, cancellationToken);
+                    primaryGroupRects.Add(migrated);
                     changed = true;
                     _logger?.Warn($"显示器 {group.MonitorId} 已断开，分组 {group.Name} 已迁移至主显示器 ({migrated.X},{migrated.Y})");
                     continue;
@@ -568,6 +593,9 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                     _logger?.Info($"分组 {group.Name} 超出工作区，已钳制为 ({clamped.X},{clamped.Y}) {clamped.Width}×{clamped.Height}");
                 }
             }
+
+            _lastKnownMonitorSignature = BuildMonitorSignature(monitors);
+            _suppressIconMoveUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
         }
         finally
         {
@@ -579,6 +607,78 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             await ReloadAndApplyAsync(force: true);
             GroupsChanged?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>
+    /// 计算缺失显示器分组的迁移落点：优先使用钳制后的原相对位置；若该位置在主显示器上被已有图标占满或与其他分组重叠，
+    /// 则借助 GroupAutoFitLayout 在工作区内寻找能容纳组内图标且避开其他分组 / 图标的落点。
+    /// </summary>
+    private static PixelRect ComputeMigratedBounds(
+        DesktopGroup group,
+        PixelRect originalBounds,
+        MonitorDescriptor primary,
+        IReadOnlyList<PixelRect> primaryGroupRects,
+        IReadOnlyList<DesktopIconInfo> icons,
+        IReadOnlyDictionary<string, DesktopIconInfo> iconMap,
+        IReadOnlyList<DesktopItem> allItems)
+    {
+        var fallback = ClampGroupBounds(primary, originalBounds);
+        if (icons.Count == 0)
+        {
+            return fallback;
+        }
+
+        var groupItemKeys = allItems
+            .Where(item => string.Equals(item.GroupId, group.Id, StringComparison.Ordinal) &&
+                           iconMap.ContainsKey(item.FilePath))
+            .Select(item => item.FilePath)
+            .ToList();
+        var requiredSlots = Math.Max(1, groupItemKeys.Count);
+        var groupKeySet = groupItemKeys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var primaryIcons = icons
+            .Where(icon => string.Equals(icon.MonitorId, primary.MonitorId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var referenceIcon = primaryIcons.FirstOrDefault() ?? icons.FirstOrDefault();
+        var cellWidth = referenceIcon?.Width > 0 ? referenceIcon.Width : 115;
+        var cellHeight = referenceIcon?.Height > 0 ? referenceIcon.Height : 117;
+        var latticeOriginX = ComputeLatticeOrigin(primaryIcons.Select(icon => icon.X), cellWidth);
+        var latticeOriginY = ComputeLatticeOrigin(primaryIcons.Select(icon => icon.Y), cellHeight);
+        var occupied = new HashSet<(int X, int Y)>();
+        foreach (var icon in primaryIcons)
+        {
+            if (!groupKeySet.Contains(icon.Key))
+            {
+                occupied.Add((icon.X, icon.Y));
+            }
+        }
+
+        var fitted = GroupAutoFitLayout.FindBounds(
+            primary,
+            fallback,
+            primaryGroupRects,
+            latticeOriginX,
+            latticeOriginY,
+            cellWidth,
+            cellHeight,
+            occupied,
+            requiredSlots,
+            avoidOccupiedArea: true);
+        if (fitted is null)
+        {
+            // 无法完全避开其它桌面图标时，退回只保证分组内容区有足够空槽位的落点
+            fitted = GroupAutoFitLayout.FindBounds(
+                primary,
+                fallback,
+                primaryGroupRects,
+                latticeOriginX,
+                latticeOriginY,
+                cellWidth,
+                cellHeight,
+                occupied,
+                requiredSlots);
+        }
+
+        return fitted ?? fallback;
     }
 
     private static PixelRect ClampGroupBounds(MonitorDescriptor monitor, PixelRect bounds)
@@ -780,6 +880,21 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 return;
             }
 
+            // 显示器拓扑变化前后，系统会自动搬移跨屏图标：此期间忽略移动 / 重命名 / 删除事件，
+            // 交由 HandleMonitorsChangedAsync 统一迁移分组并重排图标，避免误删归属记录
+            if (DateTime.UtcNow < _suppressIconMoveUntilUtc)
+            {
+                return;
+            }
+
+            var currentMonitors = _monitorService.GetMonitors();
+            if (currentMonitors.Count > 0 && _lastKnownMonitorSignature.Length > 0 &&
+                !string.Equals(BuildMonitorSignature(currentMonitors), _lastKnownMonitorSignature, StringComparison.Ordinal))
+            {
+                // 显示器拓扑 / 分辨率 / DPI 已变化但 MonitorsChanged 尚未处理：系统可能正在自动搬移图标，忽略本次事件
+                return;
+            }
+
             await _gate.WaitAsync();
             try
             {
@@ -840,8 +955,11 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
 
         var groups = await _groupService.GetGroupsAsync();
-        // 面板后创建者在 Z 序上方：按 SortOrder 降序作为从上到下的命中顺序
-        var topToBottom = groups.OrderByDescending(group => group.SortOrder).ToList();
+        // 仅同显示器上的分组参与命中；面板后创建者在 Z 序上方：按 SortOrder 降序作为从上到下的命中顺序
+        var topToBottom = groups
+            .Where(group => string.Equals(group.MonitorId, icon.MonitorId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(group => group.SortOrder)
+            .ToList();
         var center = new PixelPoint(icon.X + icon.Width / 2, icon.Y + icon.Height / 2);
         var targetGroup = GroupHitTester.FindTargetGroup(topToBottom, center);
         var existing = await _itemService.GetByFilePathAsync(iconKey);
@@ -911,8 +1029,6 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
 
         var referenceIcon = orderedItems.Select(item => iconMap[item.FilePath]).FirstOrDefault();
-        var cellWidth = referenceIcon?.Width > 0 ? referenceIcon.Width : 115;
-        var cellHeight = referenceIcon?.Height > 0 ? referenceIcon.Height : 117;
         var titleHeight = (int)Math.Round(GroupGridMetrics.TitleBarHeight * dpiScale);
         var padding = (int)Math.Round(GroupGridMetrics.ContentPadding * dpiScale);
 
@@ -921,6 +1037,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var monitorIcons = icons
             .Where(icon => string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
             .ToList();
+        var (cellWidth, cellHeight) = ResolveCellSize(monitors, monitor, monitorIcons, referenceIcon);
         var latticeOriginX = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.X), cellWidth);
         var latticeOriginY = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.Y), cellHeight);
 
@@ -1017,6 +1134,61 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         if (moves.Count > 0)
         {
             await _iconHost.SetIconPositionsAsync(group.MonitorId, moves, cancellationToken);
+            if (monitorIcons.Count == 0)
+            {
+                // 目标显示器原本没有图标（如跨屏迁移 / 恢复到刚接入的显示器）：无法从现有图标推导晶格原点，
+                // Shell 会把图标吸附到真实网格；重新读取一次实际位置，用真实原点校正槽位。
+                var refreshed = await _iconHost.GetIconsAsync(cancellationToken);
+                var refreshedOnMonitor = refreshed
+                    .Where(icon => string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (refreshedOnMonitor.Count > 0)
+                {
+                    var originX = ComputeLatticeOrigin(refreshedOnMonitor.Select(icon => icon.X), cellWidth);
+                    var originY = ComputeLatticeOrigin(refreshedOnMonitor.Select(icon => icon.Y), cellHeight);
+                    var refreshedMap = BuildIconMap(refreshed);
+                    var refreshedOccupied = new HashSet<(int X, int Y)>();
+                    foreach (var icon in refreshed)
+                    {
+                        if (string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+                            !groupKeys.Contains(icon.Key))
+                        {
+                            refreshedOccupied.Add((icon.X, icon.Y));
+                        }
+                    }
+
+                    var correctedSlots = ComputeFreeSlots(
+                        group,
+                        titleHeight,
+                        padding,
+                        originX,
+                        originY,
+                        cellWidth,
+                        cellHeight,
+                        refreshedOccupied);
+                    var correctionCount = Math.Min(orderedItems.Count, correctedSlots.Count);
+                    var corrections = new List<DesktopIconMove>(correctionCount);
+                    for (int index = 0; index < correctionCount; index++)
+                    {
+                        var target = correctedSlots[index];
+                        var itemKey = orderedItems[index].FilePath;
+                        if (refreshedMap.TryGetValue(itemKey, out var currentIcon) &&
+                            string.Equals(currentIcon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+                            currentIcon.X == target.X &&
+                            currentIcon.Y == target.Y)
+                        {
+                            continue;
+                        }
+
+                        corrections.Add(new DesktopIconMove(itemKey, target));
+                    }
+
+                    if (corrections.Count > 0)
+                    {
+                        await _iconHost.SetIconPositionsAsync(group.MonitorId, corrections, cancellationToken);
+                    }
+                }
+            }
         }
     }
 
@@ -1101,12 +1273,11 @@ public sealed class DesktopLayoutCoordinator : IDisposable
 
         var dpiScale = monitor.DpiScale > 0 ? monitor.DpiScale : 1.0;
         var referenceIcon = orderedItems.Select(item => iconMap[item.FilePath]).FirstOrDefault();
-        var cellWidth = referenceIcon?.Width > 0 ? referenceIcon.Width : 115;
-        var cellHeight = referenceIcon?.Height > 0 ? referenceIcon.Height : 117;
 
         var monitorIcons = icons
             .Where(icon => string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
             .ToList();
+        var (cellWidth, cellHeight) = ResolveCellSize(monitors, monitor, monitorIcons, referenceIcon);
         var latticeOriginX = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.X), cellWidth);
         var latticeOriginY = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.Y), cellHeight);
 
@@ -1186,6 +1357,59 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         {
             _logger?.Warn($"折叠分组 {group.Name} 时自由区空槽不足（需要 {orderedItems.Count}，可用 {moveCount}）");
         }
+    }
+
+    /// <summary>
+    /// 解析目标显示器上的原生图标单元格尺寸：优先使用该显示器上已有图标的间距；
+    /// 若该显示器暂无图标（如跨屏迁移 / 恢复到刚接入的显示器），按显示器 DPI 比例换算参考图标的间距。
+    /// </summary>
+    private static (int Width, int Height) ResolveCellSize(
+        IReadOnlyList<MonitorDescriptor> monitors,
+        MonitorDescriptor? monitor,
+        IReadOnlyList<DesktopIconInfo> monitorIcons,
+        DesktopIconInfo? referenceIcon)
+    {
+        if (monitorIcons.Count > 0 && monitorIcons[0].Width > 0 && monitorIcons[0].Height > 0)
+        {
+            return (monitorIcons[0].Width, monitorIcons[0].Height);
+        }
+
+        var baseWidth = referenceIcon?.Width > 0 ? referenceIcon.Width : 115;
+        var baseHeight = referenceIcon?.Height > 0 ? referenceIcon.Height : 117;
+        if (referenceIcon is null || monitor is null)
+        {
+            return (baseWidth, baseHeight);
+        }
+
+        var sourceMonitor = monitors.FirstOrDefault(item =>
+            string.Equals(item.MonitorId, referenceIcon.MonitorId, StringComparison.OrdinalIgnoreCase));
+        var sourceScale = sourceMonitor?.DpiScale > 0 ? sourceMonitor.DpiScale : 1.0;
+        var targetScale = monitor.DpiScale > 0 ? monitor.DpiScale : 1.0;
+        if (Math.Abs(targetScale - sourceScale) < 0.001)
+        {
+            return (baseWidth, baseHeight);
+        }
+
+        return (
+            Math.Max(1, (int)Math.Round(baseWidth * targetScale / sourceScale)),
+            Math.Max(1, (int)Math.Round(baseHeight * targetScale / sourceScale)));
+    }
+
+    private static string BuildMonitorSignature(IReadOnlyList<MonitorDescriptor> monitors)
+    {
+        if (monitors.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(
+            ";",
+            monitors
+                .OrderBy(monitor => monitor.MonitorId, StringComparer.OrdinalIgnoreCase)
+                .Select(monitor =>
+                    $"{monitor.MonitorId}|{monitor.Bounds.X},{monitor.Bounds.Y},{monitor.Bounds.Width},{monitor.Bounds.Height}" +
+                    $"|{monitor.WorkArea.X},{monitor.WorkArea.Y},{monitor.WorkArea.Width},{monitor.WorkArea.Height}" +
+                    $"|{monitor.DpiScale.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}|{monitor.IsPrimary}"));
     }
 
     private static int ComputeLatticeOrigin(IEnumerable<int> positions, int cellSize)

@@ -256,17 +256,24 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         {
             var items = GetSession().EnumerateItems();
             var result = new List<DesktopIconInfo>(items.Count);
+            // IFolderView2.GetSpacing 返回的是主显示器 DPI 下的单元格间距；多显示器不同 DPI 时，
+            // 其它显示器上的图标实际吸附到按该显示器 DPI 缩放后的网格（如主屏 150% 为 115×117，副屏 100% 为 77×78）。
+            var primaryScale = monitors.FirstOrDefault(monitor => monitor.IsPrimary)?.DpiScale ?? 1.0;
+            if (primaryScale <= 0)
+            {
+                primaryScale = 1.0;
+            }
 
             foreach (var item in items)
             {
                 var cellTopLeftGlobal = new PixelPoint(
                     viewOrigin.X + item.Position.X,
                     viewOrigin.Y + item.Position.Y);
-                var centerGlobal = new PixelPoint(
-                    cellTopLeftGlobal.X + item.CellWidth / 2,
-                    cellTopLeftGlobal.Y + item.CellHeight / 2);
-                var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, centerGlobal) ?? monitors[0];
+                var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, cellTopLeftGlobal) ?? monitors[0];
                 var relative = DesktopCoordinateConverter.ToMonitorRelative(monitor, cellTopLeftGlobal);
+                var monitorScale = monitor.DpiScale > 0 ? monitor.DpiScale : 1.0;
+                var cellWidth = Math.Max(1, (int)Math.Round(item.CellWidth * monitorScale / primaryScale));
+                var cellHeight = Math.Max(1, (int)Math.Round(item.CellHeight * monitorScale / primaryScale));
 
                 result.Add(new DesktopIconInfo
                 {
@@ -277,8 +284,8 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
                     MonitorId = monitor.MonitorId,
                     X = relative.X,
                     Y = relative.Y,
-                    Width = item.CellWidth,
-                    Height = item.CellHeight
+                    Width = cellWidth,
+                    Height = cellHeight
                 });
             }
 
@@ -355,6 +362,18 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
             if (oldIcon.X != newIcon.X || oldIcon.Y != newIcon.Y ||
                 !string.Equals(oldIcon.MonitorId, newIcon.MonitorId, StringComparison.OrdinalIgnoreCase))
             {
+                if (!string.Equals(oldIcon.MonitorId, newIcon.MonitorId, StringComparison.OrdinalIgnoreCase))
+                {
+                    var monitors = _monitorService.GetMonitors();
+                    var oldMonitorExists = monitors.Any(monitor =>
+                        string.Equals(monitor.MonitorId, oldIcon.MonitorId, StringComparison.OrdinalIgnoreCase));
+                    if (!oldMonitorExists)
+                    {
+                        // 原显示器已断开，系统自动把图标搬到其它显示器：不视为用户拖动，交由 MonitorsChanged 处理
+                        continue;
+                    }
+                }
+
                 if (IsSelfMove(newIcon))
                 {
                     continue;

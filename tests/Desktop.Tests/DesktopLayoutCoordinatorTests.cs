@@ -448,6 +448,159 @@ public sealed class DesktopLayoutCoordinatorTests
     }
 
     [Fact]
+    public async Task ArrangeGroupIcons_UsesPerMonitorCellSize_OnSecondaryMonitorWithDifferentDpi()
+    {
+        using var harness = new CoordinatorHarness();
+        var primary = new MonitorDescriptor(
+            MonitorId,
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1528),
+            1.5,
+            true);
+        var secondary = new MonitorDescriptor(
+            @"\\.\DISPLAY2",
+            new PixelRect(2560, 0, 1920, 1080),
+            new PixelRect(2560, 0, 1920, 1040),
+            1.0,
+            false);
+        harness.MonitorService.SetMonitors(primary, secondary);
+
+        var group = harness.AddGroup("g1", "常用软件", 200, 100, 480, 540, collapsed: false, sortOrder: 0);
+        await harness.GroupService.UpdatePlacementAsync(group.Id, secondary.MonitorId, new PixelRect(200, 100, 480, 540));
+        // 主屏 150% 间距 115×117；副屏 100% 实际吸附网格为 77×78
+        harness.AddIcon(@"C:\D\a.txt", secondary.MonitorId, 255, 158, 77, 78);
+        harness.AddIcon(@"C:\D\b.txt", secondary.MonitorId, 332, 158, 77, 78);
+        harness.AddIcon(@"C:\D\c.txt", secondary.MonitorId, 486, 158, 77, 78);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\b.txt", "b.txt", group.Id);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\c.txt", "c.txt", group.Id);
+
+        await harness.Coordinator.InitializeAsync();
+
+        // 按 77×78 单元格与副屏晶格原点 (24,2) 排布：三个图标应排到 255 / 332 / 409
+        Assert.Equal((255, 158), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+        Assert.Equal((332, 158), harness.IconHost.GetPosition(@"C:\D\b.txt"));
+        Assert.Equal((409, 158), harness.IconHost.GetPosition(@"C:\D\c.txt"));
+    }
+
+    [Fact]
+    public async Task MovedIcon_WhenMonitorResolutionChangedBeforeEvent_DoesNotRemoveMembership()
+    {
+        using var harness = new CoordinatorHarness();
+        var primary = new MonitorDescriptor(
+            MonitorId,
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1528),
+            1.5,
+            true);
+        var secondary = new MonitorDescriptor(
+            @"\\.\DISPLAY2",
+            new PixelRect(2560, 0, 1920, 1080),
+            new PixelRect(2560, 0, 1920, 1040),
+            1.0,
+            false);
+        harness.MonitorService.SetMonitors(primary, secondary);
+        var group = harness.AddGroup("g1", "常用软件", 1400, 480, 480, 540, collapsed: false, sortOrder: 0);
+        await harness.GroupService.UpdatePlacementAsync(group.Id, secondary.MonitorId, new PixelRect(1400, 480, 480, 540));
+        harness.AddIcon(@"C:\D\doc.txt", secondary.MonitorId, 1487, 548, 77, 78);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\doc.txt", "doc.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        // 副屏分辨率缩小：系统立即把越界图标搬到主屏，此时 MonitorsChanged 尚未触发；不应误删归属
+        var smallerSecondary = new MonitorDescriptor(
+            secondary.MonitorId,
+            new PixelRect(2560, 0, 1280, 720),
+            new PixelRect(2560, 0, 1280, 672),
+            1.0,
+            false);
+        harness.MonitorService.SetMonitors(primary, smallerSecondary);
+        harness.IconHost.SimulateUserMove(@"C:\D\doc.txt", MonitorId, 840, 236);
+        await Task.Delay(80);
+        Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\doc.txt"));
+
+        // MonitorsChanged 到达：分组钳制到新工作区 (800,132)，归属保留并排入钳制后的面板
+        harness.MonitorService.RaiseMonitorsChanged();
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.X == 800 && saved.Y == 132;
+        });
+        var item = await harness.ItemService.GetByFilePathAsync(@"C:\D\doc.txt");
+        Assert.NotNull(item);
+        Assert.Equal(group.Id, item.GroupId);
+        var pos = harness.IconHost.GetPosition(@"C:\D\doc.txt");
+        Assert.InRange(pos.X, 800, 800 + 480);
+        Assert.InRange(pos.Y, 132, 132 + 540);
+    }
+
+    [Fact]
+    public async Task MonitorsChanged_Disconnect_PreservesMembershipAndMigratesIcons_ThenRestores()
+    {
+        using var harness = new CoordinatorHarness();
+        var primary = new MonitorDescriptor(
+            MonitorId,
+            new PixelRect(0, 0, 2560, 1600),
+            new PixelRect(0, 0, 2560, 1528),
+            1.5,
+            true);
+        var secondary = new MonitorDescriptor(
+            @"\\.\DISPLAY2",
+            new PixelRect(2560, 0, 1920, 1080),
+            new PixelRect(2560, 0, 1920, 1040),
+            1.0,
+            false);
+        harness.MonitorService.SetMonitors(primary, secondary);
+
+        var group = harness.AddGroup("g1", "常用软件", 200, 100, 480, 540, collapsed: false, sortOrder: 0);
+        await harness.GroupService.UpdatePlacementAsync(group.Id, secondary.MonitorId, new PixelRect(200, 100, 480, 540));
+        harness.AddIcon(@"C:\D\primary.txt", MonitorId, 35, 2);
+        harness.AddIcon(@"C:\D\doc.txt", secondary.MonitorId, 255, 236);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\doc.txt", "doc.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((255, 236), harness.IconHost.GetPosition(@"C:\D\doc.txt"));
+
+        // 副屏断开：系统可能先把副屏图标搬到主屏；此时图标移动事件不应把归属记录删掉
+        harness.MonitorService.SetMonitors(primary);
+        harness.IconHost.SimulateUserMove(@"C:\D\doc.txt", MonitorId, 300, 300);
+        await Task.Delay(80);
+        Assert.NotNull(await harness.ItemService.GetByFilePathAsync(@"C:\D\doc.txt"));
+
+        // MonitorsChanged 到达：分组迁移主屏，归属保留并重新排入迁移后的内容区
+        harness.MonitorService.RaiseMonitorsChanged();
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.MonitorId == MonitorId;
+        });
+        var migrated = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(migrated);
+        Assert.InRange(migrated.X, 0, 2560 - migrated.Width);
+        Assert.InRange(migrated.Y, 0, 1528 - migrated.Height);
+        var item = await harness.ItemService.GetByFilePathAsync(@"C:\D\doc.txt");
+        Assert.NotNull(item);
+        Assert.Equal(group.Id, item.GroupId);
+        var migratedPos = harness.IconHost.GetPosition(@"C:\D\doc.txt");
+        Assert.InRange(migratedPos.X, migrated.X, migrated.X + migrated.Width);
+        Assert.InRange(migratedPos.Y, migrated.Y, migrated.Y + migrated.Height);
+
+        // 副屏恢复：分组回到副屏原位置，图标重新排入副屏内容区
+        harness.MonitorService.SetMonitors(primary, secondary);
+        harness.MonitorService.RaiseMonitorsChanged();
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.MonitorId == secondary.MonitorId;
+        });
+        var restored = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(restored);
+        Assert.Equal((200, 100, 480, 540), (restored.X, restored.Y, restored.Width, restored.Height));
+        var restoredPos = harness.IconHost.GetPosition(@"C:\D\doc.txt");
+        Assert.InRange(restoredPos.X, restored.X, restored.X + restored.Width);
+        Assert.InRange(restoredPos.Y, restored.Y, restored.Y + restored.Height);
+        Assert.Equal(group.Id, (await harness.ItemService.GetByFilePathAsync(@"C:\D\doc.txt"))!.GroupId);
+    }
+
+    [Fact]
     public async Task MonitorsChanged_MigratesGroupToPrimary_AndRestoresWhenMonitorReturns()
     {
         using var harness = new CoordinatorHarness();
@@ -594,17 +747,21 @@ public sealed class DesktopLayoutCoordinatorTests
             return group;
         }
 
-        public void AddIcon(string path, int x, int y)
+        public void AddIcon(string path, int x, int y) => AddIcon(path, MonitorId, x, y, 115, 117);
+
+        public void AddIcon(string path, string monitorId, int x, int y) => AddIcon(path, monitorId, x, y, 115, 117);
+
+        public void AddIcon(string path, string monitorId, int x, int y, int width, int height)
         {
             IconHost.Icons.Add(new DesktopIconInfo
             {
                 FilePath = path,
                 DisplayName = Path.GetFileName(path),
-                MonitorId = MonitorId,
+                MonitorId = monitorId,
                 X = x,
                 Y = y,
-                Width = 115,
-                Height = 117
+                Width = width,
+                Height = height
             });
         }
 
@@ -824,7 +981,11 @@ public sealed class DesktopLayoutCoordinatorTests
             return (icon.X, icon.Y);
         }
 
-        public void SimulateUserMove(string itemKey, int x, int y)
+        public void SimulateUserMove(string itemKey, int x, int y) =>
+            SimulateUserMove(itemKey, null, x, y);
+
+        /// <summary>模拟用户拖动或系统在显示器变化时自动搬移图标（monitorId 为 null 时保持原显示器）。</summary>
+        public void SimulateUserMove(string itemKey, string? monitorId, int x, int y)
         {
             var icon = Icons.First(i => string.Equals(i.Key, itemKey, StringComparison.OrdinalIgnoreCase));
             var index = Icons.IndexOf(icon);
@@ -834,7 +995,7 @@ public sealed class DesktopLayoutCoordinatorTests
                 ItemKey = icon.ItemKey,
                 DisplayName = icon.DisplayName,
                 IsFolder = icon.IsFolder,
-                MonitorId = icon.MonitorId,
+                MonitorId = monitorId ?? icon.MonitorId,
                 X = x,
                 Y = y,
                 Width = icon.Width,

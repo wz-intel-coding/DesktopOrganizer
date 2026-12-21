@@ -113,6 +113,44 @@ public sealed class GroupAutoFitLayoutTests
     }
 
     [Fact]
+    public void FindBounds_AvoidOccupiedArea_SkipsPlacementOverExistingIcons()
+    {
+        var monitor = new MonitorDescriptor(
+            @"\\.\DISPLAY1",
+            new PixelRect(0, 0, 1920, 1080),
+            new PixelRect(0, 0, 1920, 1040),
+            1.0,
+            true);
+        var occupied = new HashSet<(int X, int Y)>();
+        for (int row = 0; row < 7; row++)
+        {
+            for (int column = 0; column < 3; column++)
+            {
+                occupied.Add((35 + column * 115, 2 + row * 117));
+            }
+        }
+
+        var result = GroupAutoFitLayout.FindBounds(
+            monitor,
+            new PixelRect(100, 100, 320, 360),
+            Array.Empty<PixelRect>(),
+            35,
+            2,
+            115,
+            117,
+            occupied,
+            2,
+            avoidOccupiedArea: true);
+
+        Assert.NotNull(result);
+        var bounds = result.Value;
+        Assert.DoesNotContain(
+            occupied,
+            slot => Intersects(bounds, new PixelRect(slot.X, slot.Y, 115, 117)));
+        Assert.True(CountFreeSlots(bounds, 36, 12, 35, 2, 115, 117, occupied) >= 2);
+    }
+
+    [Fact]
     public void FindBounds_ReturnsNull_WhenWorkAreaCannotFitRequiredSlots()
     {
         var monitor = new MonitorDescriptor(

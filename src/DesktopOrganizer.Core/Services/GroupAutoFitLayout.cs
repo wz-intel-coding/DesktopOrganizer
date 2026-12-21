@@ -11,6 +11,10 @@ namespace DesktopOrganizer.Core.Services;
 public static class GroupAutoFitLayout
 {
     /// <summary>计算可容纳 <paramref name="requiredSlots"/> 个图标的分组面板边界（相对所属显示器左上角的物理像素）。</summary>
+    /// <param name="avoidOccupiedArea">
+    /// 为 true 时要求整个面板区域不与任何已占用图标单元格相交（用于显示器断开后迁移分组，避免面板盖住其它桌面图标）；
+    /// 为 false 时仅要求分组内容区内有足够的空槽位。
+    /// </param>
     public static PixelRect? FindBounds(
         MonitorDescriptor monitor,
         PixelRect currentBounds,
@@ -20,7 +24,8 @@ public static class GroupAutoFitLayout
         int cellWidth,
         int cellHeight,
         IReadOnlySet<(int X, int Y)> occupiedSlots,
-        int requiredSlots)
+        int requiredSlots,
+        bool avoidOccupiedArea = false)
     {
         ArgumentNullException.ThrowIfNull(monitor);
         ArgumentNullException.ThrowIfNull(otherGroupRects);
@@ -124,6 +129,12 @@ public static class GroupAutoFitLayout
 
                         var candidate = new PixelRect(x, y, width, height);
                         if (otherGroupRects.Any(rect => Intersects(candidate, rect)))
+                        {
+                            continue;
+                        }
+
+                        if (avoidOccupiedArea &&
+                            occupiedSlots.Any(slot => Intersects(candidate, new PixelRect(slot.X, slot.Y, cellWidth, cellHeight))))
                         {
                             continue;
                         }
