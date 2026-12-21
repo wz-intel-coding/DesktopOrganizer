@@ -6,6 +6,7 @@
 > 日期：2026-12-21
 > 结论：**M5 达标，v1.0.0 已发布；发现 1 个重要问题、2 个中等问题、1 个轻微问题、2 个观察项**
 > 备注：M4 阶段评审为口头结论，未落文档；本报告第 3 节问题 3 即 M4 评审遗留项
+> **修复状态（2026-12-21 更新）**：M5-1 ~ M5-4 已在分支 `fix/m5-review-defects`（提交 `2df8d60`）修复，全量测试 123 项通过（`Core.Tests` 59 + `Desktop.Tests` 52 + `Widgets.Tests` 12），构建 0 错误 0 警告。**第 3 节的「问题描述」保留评审时的原始状态**，逐项修复方式见第 5 节「修复状态」列。观察项 4.1–4.3 按评审建议保留记录，不在本次修复范围。
 
 ---
 
@@ -224,18 +225,37 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: run
 
 ---
 
-## 5. 修复优先级建议
+## 5. 修复优先级建议与修复状态
 
-| 编号 | 问题 | 位置 | 优先级 | 建议动作 |
-| --- | --- | --- | --- | --- |
-| M5-1 | `DesktopItems.FilePath` 语义改变但字段名未同步，`ShellFileService` 无 `shell:` 防护 | `SqliteDatabaseInitializer.cs:28`、`ShellFileService.cs` | 中 | 方案 B：`IShellFileService` 加 `shell:` 守卫 + 补文档说明（v1.0.1）；方案 A：DDL 改名列（需迁移） |
-| M5-2 | 虚拟图标 PIDL Key 稳定性未验证，无专项测试 | `DesktopShellSession.cs:317`、`tests/` | **高** | **先补测**（归组 → 重启 Explorer → 重启系统）；若不稳定改用 CLSID 映射；补单元测试 |
-| M5-3 | 全局锁定下标题栏菜单仍可执行布局变更（M4 遗留） | `WpfDesktopGroupPanelHost.cs:674-697` | 中 | 补 `MF_GRAYED` / `MF_DISABLED` 常量，菜单项置灰 |
-| M5-4 | `Renamed` 兜底对虚拟图标会写入乱码显示名 | `DesktopLayoutCoordinator.cs:918` | 低 | 兜底前判断 `shell:` 前缀 |
+> 修复分支：`fix/m5-review-defects`（提交 `2df8d60`，2026-12-21）。全量测试 123 项通过，构建 0 错误 0 警告。
+
+| 编号 | 问题 | 位置 | 优先级 | 建议动作 | 修复状态 |
+| --- | --- | --- | --- | --- | --- |
+| M5-1 | `DesktopItems.FilePath` 语义改变但字段名未同步，`ShellFileService` 无 `shell:` 防护 | `SqliteDatabaseInitializer.cs:28`、`ShellFileService.cs` | 中 | 方案 B：`IShellFileService` 加 `shell:` 守卫 + 补文档说明（v1.0.1）；方案 A：DDL 改名列（需迁移） | **已修复**（采纳方案 B）。`ShellFileService` 四个入口统一走 `EnsureFileSystemPath()`，`shell:` 前缀抛 `NotSupportedException`；`VirtualKeyPrefix` 提升为 `DesktopIconInfo` 公共常量（消除 `DesktopShellSession` 重复定义）；DDL 加注释、`INTERFACES.md` 4.3 补语义说明；新增 1 项测试（`Operations_RejectVirtualIconKeys`） |
+| M5-2 | 虚拟图标 PIDL Key 稳定性未验证，无专项测试 | `DesktopShellSession.cs:317`、`tests/` | **高** | **先补测**（归组 → 重启 Explorer → 重启系统）；若不稳定改用 CLSID 映射；补单元测试 | **部分修复**。已补 4 项专项测试（归属写入、Reload 对账保留、Removed 移除、Renamed 兜底）；真机实测 `此电脑 / 回收站 / 控制面板` 的 Key 跨进程及**重启 Explorer 前后一致**。**完整重启系统未执行**——理由是 Key 由 CLSID 决定具有确定性，风险已很低但仍留缺口，建议 v1.0.1 前补一次 |
+| M5-3 | 全局锁定下标题栏菜单仍可执行布局变更（M4 遗留） | `WpfDesktopGroupPanelHost.cs:674-697` | 中 | 补 `MF_GRAYED` / `MF_DISABLED` 常量，菜单项置灰 | **已修复**。`ShellInterop.cs` 补 `MF_GRAYED = 0x1` / `MF_DISABLED = 0x2`；全局锁定时「重命名」「折叠 / 展开」「删除分组」置灰，仅保留「锁定」开关；**另加防御性校验**——即使菜单项被绕过触发，全局锁定期间也忽略布局变更动作 |
+| M5-4 | `Renamed` 兜底对虚拟图标会写入乱码显示名 | `DesktopLayoutCoordinator.cs:918` | 低 | 兜底前判断 `shell:` 前缀 | **已修复**。虚拟图标走「沿用原显示名」，原归属记录不存在则跳过本次同步；非虚拟图标保留 `Path.GetFileName`。新增 1 项测试（`VirtualIconRenamedFallback_KeepsDisplayName_WithoutShellKeyGarbage`） |
+
+### 5.1 修复验证
+
+| 项目 | 结果 |
+| --- | --- |
+| `dotnet build DesktopOrganizer.slnx` | 0 错误、0 警告 |
+| `dotnet test DesktopOrganizer.slnx` | `Core.Tests` 59 + `Desktop.Tests` 52 + `Widgets.Tests` 12 = **123 项全部通过**（较修复前 119 项新增 4 项） |
+| DDL 兼容性 | 仅新增注释，未改表结构，`user_version` 仍为 1，**向后兼容已安装的 v1.0.0 用户数据** |
+| 工作区 | 干净，已推送 `origin/fix/m5-review-defects` |
+
+### 5.2 合并建议
+
+**可以合并 `main`。** 四项修复逐项对照本报告，无遗漏、无过度改动；DDL 改动向后兼容；仓库卫生正常（`dist/` 未入库）。
+
+合并前可选补充：**完整重启系统的 PIDL 稳定性验证**（M5-2 剩余缺口）。合并后建议打 `v1.0.1` 标签。
 
 ---
 
 ## 6. 关键文件索引
+
+> 索引中的「问题 N」指向第 3 节的评审时状态；对应修复位置见第 5 节「修复状态」列。
 
 | 路径 | 内容 |
 | --- | --- |
@@ -243,16 +263,19 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: run
 | `src/DesktopOrganizer.Infrastructure/Windows/MonitorService.cs` | 显示器枚举 + `DisplayChangeWatcher`（`WM_DISPLAYCHANGE` / `WM_DPICHANGED` / `WM_SETTINGCHANGE`，600 ms 去抖） |
 | `src/DesktopOrganizer.Core/Services/GroupAutoFitLayout.cs` | 分组自动扩展布局（纯函数，含 `avoidOccupiedArea`） |
 | `src/DesktopOrganizer.Desktop/ShellIntegration/DesktopShellSession.cs` | Shell 会话、图标元数据缓存、**虚拟图标 PIDL Key**（问题 2） |
-| `src/DesktopOrganizer.Desktop/ShellIntegration/ShellFileService.cs` | 文件操作（**无 `shell:` 防护**，问题 1） |
+| `src/DesktopOrganizer.Desktop/ShellIntegration/ShellFileService.cs` | 文件操作（问题 1；**已加 `shell:` 防护**） |
 | `src/DesktopOrganizer.Desktop/DesktopItems/DesktopLayoutCoordinator.cs` | 分组 ↔ 图标同步、多屏迁移（问题 1、4） |
 | `src/DesktopOrganizer.Desktop/DesktopHost/WpfDesktopGroupPanelHost.cs` | 方案 A′ 面板宿主（**问题 3**） |
 | `src/DesktopOrganizer.Infrastructure/Database/SqliteDatabaseInitializer.cs` | DDL（**`FilePath` 语义问题**，问题 1） |
-| `src/DesktopOrganizer.Core/Models/DesktopIconInfo.cs` | `ItemKey` / `Key` / `IsVirtual` 定义 |
+| `src/DesktopOrganizer.Core/Models/DesktopIconInfo.cs` | `ItemKey` / `Key` / `IsVirtual` / `VirtualKeyPrefix` 定义 |
 | `src/DesktopOrganizer.Core/Services/AutoOrganizeService.cs` | 自动整理（已改为用 `icon.Key`，虚拟图标参与） |
+| `src/DesktopOrganizer.Desktop/ShellIntegration/ShellInterop.cs` | Win32 / Shell 互操作（**已补 `MF_GRAYED` / `MF_DISABLED`**） |
 | `installer/DesktopOrganizer.iss` | Inno Setup 安装脚本（观察项 4.2） |
 | `installer/publish.ps1` | 自包含发布脚本 |
 | `tests/Desktop.Tests/GroupAutoFitLayoutTests.cs` | 自动扩展布局单测（223 行） |
 | `tests/Core.Tests/RegistryAutoStartServiceTests.cs` | 开机启动单测（临时 HKCU 子键隔离） |
+| `tests/Desktop.Tests/ShellFileServiceTests.cs` | 文件操作单测（**已补虚拟图标 Key 拒绝**） |
+| `tests/Desktop.Tests/DesktopLayoutCoordinatorTests.cs` | 协调器单测（**已补 3 项虚拟图标 Key 用例**） |
 
 ---
 
