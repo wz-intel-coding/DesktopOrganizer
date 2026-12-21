@@ -11,7 +11,7 @@ using DesktopOrganizer.Wallpapers.Abstractions;
 namespace DesktopOrganizer.App.ViewModels;
 
 /// <summary>「壁纸」页 ViewModel（M6.1 / M6.2）：DDW 动态壁纸导入与管理、Wallpaper Engine 本地资源扫描与应用。</summary>
-public partial class WallpapersViewModel : ObservableObject
+public partial class WallpapersViewModel : ObservableObject, IDisposable
 {
     private readonly WallpaperManager _manager;
 
@@ -50,6 +50,11 @@ public partial class WallpapersViewModel : ObservableObject
         _manager = manager ?? throw new ArgumentNullException(nameof(manager));
         _manager.StateChanged += OnManagerStateChanged;
         UpdateActiveSummary();
+    }
+
+    public void Dispose()
+    {
+        _manager.StateChanged -= OnManagerStateChanged;
     }
 
     public async Task RefreshAsync()

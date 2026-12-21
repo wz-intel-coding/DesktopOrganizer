@@ -174,13 +174,7 @@ public static class WallpaperEngineScanner
                 var title = ReadString(root, "title");
                 var type = ReadString(root, "type");
                 var previewName = ReadString(root, "preview");
-                var previewPath = string.IsNullOrWhiteSpace(previewName)
-                    ? null
-                    : Path.Combine(directory, previewName);
-                if (!string.IsNullOrWhiteSpace(previewPath) && !File.Exists(previewPath))
-                {
-                    previewPath = null;
-                }
+                var previewPath = ResolvePreviewPath(directory, previewName);
 
                 items.Add(new WallpaperItem
                 {
@@ -204,6 +198,35 @@ public static class WallpaperEngineScanner
             .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static string? ResolvePreviewPath(string directory, string? previewName)
+    {
+        if (string.IsNullOrWhiteSpace(previewName))
+        {
+            return null;
+        }
+
+        try
+        {
+            var rootPath = Path.GetFullPath(directory);
+            var candidatePath = Path.GetFullPath(Path.Combine(rootPath, previewName));
+            // preview 字段来自第三方 project.json，必须仍位于该资源目录内，拒绝相对越界与绝对路径
+            var rootPrefix = Path.EndsInDirectorySeparator(rootPath)
+                ? rootPath
+                : rootPath + Path.DirectorySeparatorChar;
+            if (!candidatePath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(candidatePath))
+            {
+                return null;
+            }
+
+            return candidatePath;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string? ReadString(JsonElement root, string propertyName)

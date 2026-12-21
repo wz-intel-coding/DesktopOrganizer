@@ -100,6 +100,53 @@ public sealed class WallpaperEngineTests
     }
 
     [Fact]
+    public async Task Scan_RejectsPreviewPathOutsideResourceDirectory()
+    {
+        using var temp = new TempDirectory();
+        var workshop = temp.Combine("workshop");
+        var outsidePreview = temp.Combine("outside.jpg");
+        await File.WriteAllTextAsync(outsidePreview, "outside");
+
+        // 相对越界：解析后指向资源目录之外
+        CreateProject(workshop, "111", new
+        {
+            title = "Traversal Scene",
+            type = "scene",
+            file = "scene.json",
+            preview = @"..\..\outside.jpg"
+        }, withPreview: false);
+        // 绝对路径：Path.Combine 会直接采纳，必须拒绝
+        CreateProject(workshop, "222", new
+        {
+            title = "Absolute Scene",
+            type = "scene",
+            file = "scene.json",
+            preview = outsidePreview
+        }, withPreview: false);
+        // 合法子目录相对路径：仍应正常解析
+        CreateProject(workshop, "333", new
+        {
+            title = "Nested Scene",
+            type = "scene",
+            file = "scene.json",
+            preview = @"previews\preview.jpg"
+        }, withPreview: false);
+        var nestedPreviewDir = Path.Combine(workshop, "333", "previews");
+        Directory.CreateDirectory(nestedPreviewDir);
+        await File.WriteAllTextAsync(Path.Combine(nestedPreviewDir, "preview.jpg"), "preview");
+
+        var provider = new WallpaperEngineProvider(workshopDirectories: new[] { workshop }, executablePath: "x");
+        var items = await provider.ScanAsync();
+
+        Assert.Equal(3, items.Count);
+        Assert.Null(items.Single(item => item.Id == "111").PreviewPath);
+        Assert.Null(items.Single(item => item.Id == "222").PreviewPath);
+        Assert.Equal(
+            Path.Combine(workshop, "333", "previews", "preview.jpg"),
+            items.Single(item => item.Id == "333").PreviewPath);
+    }
+
+    [Fact]
     public async Task Apply_InvokesWallpaperEngineCommandLine()
     {
         using var temp = new TempDirectory();

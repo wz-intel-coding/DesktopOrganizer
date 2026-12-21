@@ -29,7 +29,7 @@ public sealed class WallpaperItem
     public bool IsInstalled { get; init; }
 }
 
-/// <summary>壁纸提供者（原方案要求提前预留的 WallpaperProvider 接口）。V1 不注册、不启用。</summary>
+/// <summary>壁纸提供者接口：M6 起由 DDW 动态壁纸与 Wallpaper Engine 本地资源实现并注册到运行时。</summary>
 public interface IWallpaperProvider
 {
     string Id { get; }

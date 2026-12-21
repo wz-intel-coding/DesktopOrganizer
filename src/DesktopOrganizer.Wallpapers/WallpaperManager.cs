@@ -199,6 +199,7 @@ public sealed class WallpaperManager : IDisposable
             _disposed = true;
             _ddwTimer?.Dispose();
             _ddwTimer = null;
+            StateChanged = null;
         }
     }
 
