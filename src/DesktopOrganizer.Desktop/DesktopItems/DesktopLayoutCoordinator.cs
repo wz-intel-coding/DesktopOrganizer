@@ -24,6 +24,14 @@ public sealed class DesktopLayoutCoordinator : IDisposable
     private bool _groupsVisible = true;
     private bool _disposed;
 
+    // 拖动 / 缩放分组过程中的实时图标跟随：只处理最新边界，且拖动结束（BoundsChanged）后丢弃过期预览
+    private string? _liveBoundsGroupId;
+    private string? _liveBoundsMonitorId;
+    private PixelRect _liveBounds;
+    private long _liveBoundsVersion;
+    private bool _liveBoundsPending;
+    private bool _liveBoundsProcessing;
+
     public DesktopLayoutCoordinator(
         IDesktopGroupService groupService,
         IDesktopItemService itemService,
@@ -44,6 +52,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         _iconHost.IconsChanged += OnIconsChanged;
         _iconHost.ShellRestarted += OnShellRestarted;
         _panelHost.BoundsChanged += OnPanelBoundsChanged;
+        _panelHost.BoundsChanging += OnPanelBoundsChanging;
         _monitorService.MonitorsChanged += OnMonitorsChanged;
     }
 
@@ -77,10 +86,10 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             var preferences = await _settingsService.LoadAsync(cancellationToken);
             _groupsVisible = preferences.GroupsVisible;
 
-            var iconsByPath = BuildIconMap(icons);
+            var iconsByKey = BuildIconMap(icons);
             var groupIds = groups.Select(group => group.Id).ToHashSet(StringComparer.Ordinal);
 
-            // 对账 DesktopItems：清理已删除文件、同步显示名
+            // 对账 DesktopItems：清理已删除文件、同步显示名（FilePath 字段承载图标 Key：文件路径或虚拟图标标识）
             var items = await _itemService.GetAllAsync(cancellationToken);
             foreach (var item in items)
             {
@@ -89,7 +98,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                     continue;
                 }
 
-                if (!iconsByPath.TryGetValue(item.FilePath, out var icon))
+                if (!iconsByKey.TryGetValue(item.FilePath, out var icon))
                 {
                     await _itemService.RemoveFromGroupAsync(item.FilePath, cancellationToken);
                     continue;
@@ -466,9 +475,12 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
 
         _disposed = true;
+        _liveBoundsVersion++;
+        _liveBoundsPending = false;
         _iconHost.IconsChanged -= OnIconsChanged;
         _iconHost.ShellRestarted -= OnShellRestarted;
         _panelHost.BoundsChanged -= OnPanelBoundsChanged;
+        _panelHost.BoundsChanging -= OnPanelBoundsChanging;
         _monitorService.MonitorsChanged -= OnMonitorsChanged;
         _gate.Dispose();
     }
@@ -596,7 +608,112 @@ public sealed class DesktopLayoutCoordinator : IDisposable
 
     private void OnPanelBoundsChanged(object? sender, DesktopGroupBoundsChangedEventArgs e)
     {
+        // 拖动结束：使任何尚未执行的实时预览失效，避免旧预览在最终保存 / 排布之后把图标移回旧位置
+        _liveBoundsVersion++;
+        _liveBoundsPending = false;
         _ = HandlePanelBoundsChangedAsync(e);
+    }
+
+    private void OnPanelBoundsChanging(object? sender, DesktopGroupBoundsChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _liveBoundsVersion++;
+        _liveBoundsGroupId = e.GroupId;
+        _liveBoundsMonitorId = e.MonitorId;
+        _liveBounds = e.Bounds;
+        _liveBoundsPending = true;
+        if (!_liveBoundsProcessing)
+        {
+            _ = ProcessLiveBoundsAsync();
+        }
+    }
+
+    /// <summary>合并处理拖动期间的实时边界：只保留最新一次，串行排布组内图标（不落库、不重建面板）。</summary>
+    private async Task ProcessLiveBoundsAsync()
+    {
+        _liveBoundsProcessing = true;
+        try
+        {
+            // 立即让出 UI 线程：BoundsChanging 在面板窗口过程内触发，避免在鼠标移动消息处理中同步排布图标
+            await Task.Yield();
+            while (!_disposed && _liveBoundsPending)
+            {
+                _liveBoundsPending = false;
+                var version = _liveBoundsVersion;
+                var groupId = _liveBoundsGroupId;
+                var monitorId = _liveBoundsMonitorId;
+                var bounds = _liveBounds;
+                if (string.IsNullOrWhiteSpace(groupId) || string.IsNullOrWhiteSpace(monitorId))
+                {
+                    continue;
+                }
+
+                await ApplyLiveBoundsPreviewAsync(groupId, monitorId, bounds, version);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("拖动分组实时排布图标失败", ex);
+        }
+        finally
+        {
+            _liveBoundsProcessing = false;
+            if (!_disposed && _liveBoundsPending)
+            {
+                _ = ProcessLiveBoundsAsync();
+            }
+        }
+    }
+
+    private async Task ApplyLiveBoundsPreviewAsync(string groupId, string monitorId, PixelRect bounds, long version)
+    {
+        if (_disposed || !_groupsVisible || version != _liveBoundsVersion)
+        {
+            return;
+        }
+
+        await _gate.WaitAsync();
+        try
+        {
+            if (_disposed || !_groupsVisible || version != _liveBoundsVersion)
+            {
+                return;
+            }
+
+            var groups = await _groupService.GetGroupsAsync();
+            var existing = groups.FirstOrDefault(group => string.Equals(group.Id, groupId, StringComparison.Ordinal));
+            if (existing is null || existing.IsCollapsed)
+            {
+                return;
+            }
+
+            // 临时分组副本：仅用于按拖动中的面板边界实时排布图标，不写数据库，也不重建面板窗口
+            var transient = new DesktopGroup
+            {
+                Id = existing.Id,
+                Name = existing.Name,
+                MonitorId = monitorId,
+                X = bounds.X,
+                Y = bounds.Y,
+                Width = bounds.Width,
+                Height = bounds.Height,
+                BackgroundColor = existing.BackgroundColor,
+                Opacity = existing.Opacity,
+                IsCollapsed = false,
+                IsLocked = existing.IsLocked,
+                SortOrder = existing.SortOrder
+            };
+            var icons = await _iconHost.GetIconsAsync();
+            await ArrangeGroupIconsCoreAsync(transient, icons, allowAutoGrow: false, isLivePreview: true);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>
@@ -682,7 +799,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                     {
                         var icons = await _iconHost.GetIconsAsync();
                         var displayName = icons.FirstOrDefault(icon =>
-                                              string.Equals(icon.FilePath, e.FilePath, StringComparison.OrdinalIgnoreCase))?.DisplayName
+                                              string.Equals(icon.Key, e.FilePath, StringComparison.OrdinalIgnoreCase))?.DisplayName
                                           ?? Path.GetFileName(e.FilePath!);
                         await _itemService.SyncRenamedAsync(e.OldFilePath!, e.FilePath!, displayName);
                         break;
@@ -707,7 +824,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
     }
 
-    private async Task HandleMovedIconCoreAsync(string filePath, IReadOnlyList<DesktopIconInfo> icons)
+    private async Task HandleMovedIconCoreAsync(string iconKey, IReadOnlyList<DesktopIconInfo> icons)
     {
         if (!_groupsVisible)
         {
@@ -716,7 +833,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
 
         var icon = icons.FirstOrDefault(item =>
-            string.Equals(item.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+            string.Equals(item.Key, iconKey, StringComparison.OrdinalIgnoreCase));
         if (icon is null)
         {
             return;
@@ -727,13 +844,13 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var topToBottom = groups.OrderByDescending(group => group.SortOrder).ToList();
         var center = new PixelPoint(icon.X + icon.Width / 2, icon.Y + icon.Height / 2);
         var targetGroup = GroupHitTester.FindTargetGroup(topToBottom, center);
-        var existing = await _itemService.GetByFilePathAsync(filePath);
+        var existing = await _itemService.GetByFilePathAsync(iconKey);
 
         if (targetGroup is null)
         {
             if (existing is not null)
             {
-                await _itemService.RemoveFromGroupAsync(filePath);
+                await _itemService.RemoveFromGroupAsync(iconKey);
                 _logger?.Info($"图标移出分组：{icon.DisplayName}");
             }
 
@@ -743,7 +860,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var isNewAssignment = existing is null || !string.Equals(existing.GroupId, targetGroup.Id, StringComparison.Ordinal);
         if (isNewAssignment)
         {
-            await _itemService.AssignToGroupAsync(filePath, icon.DisplayName, targetGroup.Id);
+            await _itemService.AssignToGroupAsync(iconKey, icon.DisplayName, targetGroup.Id);
             _logger?.Info($"图标归入分组 {targetGroup.Name}：{icon.DisplayName}");
         }
 
@@ -763,7 +880,8 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         DesktopGroup group,
         IReadOnlyList<DesktopIconInfo> icons,
         CancellationToken cancellationToken = default,
-        bool allowAutoGrow = false)
+        bool allowAutoGrow = false,
+        bool isLivePreview = false)
     {
         if (!_groupsVisible || group.IsCollapsed)
         {
@@ -798,19 +916,20 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var titleHeight = (int)Math.Round(GroupGridMetrics.TitleBarHeight * dpiScale);
         var padding = (int)Math.Round(GroupGridMetrics.ContentPadding * dpiScale);
 
-        // 以桌面上现有图标的原生网格位置作为晶格基准（任意图标位置均与原生网格对齐）
+        // 以桌面上现有图标的原生网格位置作为晶格基准：取图标坐标对单元格间距取模，得到稳定的网格原点
+        // （拖动分组实时跟随期间组内图标全部移动时，原点也不会随最左 / 最上图标漂移）
         var monitorIcons = icons
             .Where(icon => string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var latticeOriginX = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.X) : 0;
-        var latticeOriginY = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.Y) : 0;
+        var latticeOriginX = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.X), cellWidth);
+        var latticeOriginY = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.Y), cellHeight);
 
-        var groupPaths = orderedItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var groupKeys = orderedItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var occupied = new HashSet<(int X, int Y)>();
         foreach (var icon in icons)
         {
-            // 含系统虚拟图标（此电脑 / 回收站 / 控制面板等，FilePath 为 null）：它们同样占用桌面网格槽位
-            var isGroupOwned = !string.IsNullOrWhiteSpace(icon.FilePath) && groupPaths.Contains(icon.FilePath);
+            // 含未归入本组的系统虚拟图标（此电脑 / 回收站 / 控制面板等）：它们同样占用桌面网格槽位
+            var isGroupOwned = !string.IsNullOrWhiteSpace(icon.Key) && groupKeys.Contains(icon.Key);
             if (!isGroupOwned && string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
             {
                 occupied.Add((icon.X, icon.Y));
@@ -873,14 +992,31 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
 
         var arrangeCount = Math.Min(orderedItems.Count, freeSlots.Count);
-        if (arrangeCount < orderedItems.Count)
+        if (arrangeCount < orderedItems.Count && !isLivePreview)
         {
             _logger?.Warn($"分组 {group.Name} 内容区可用网格不足（需要 {orderedItems.Count}，可用 {freeSlots.Count}），仅排布前 {arrangeCount} 个图标");
         }
 
+        // 批量移动（拖动实时跟随与最终排布共用）：跳过已经处于目标槽位的图标，减少无效 Shell 调用
+        var moves = new List<DesktopIconMove>(arrangeCount);
         for (int index = 0; index < arrangeCount; index++)
         {
-            await _iconHost.SetIconPositionAsync(orderedItems[index].FilePath, group.MonitorId, freeSlots[index], cancellationToken);
+            var target = freeSlots[index];
+            var itemKey = orderedItems[index].FilePath;
+            if (iconMap.TryGetValue(itemKey, out var currentIcon) &&
+                string.Equals(currentIcon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+                currentIcon.X == target.X &&
+                currentIcon.Y == target.Y)
+            {
+                continue;
+            }
+
+            moves.Add(new DesktopIconMove(itemKey, target));
+        }
+
+        if (moves.Count > 0)
+        {
+            await _iconHost.SetIconPositionsAsync(group.MonitorId, moves, cancellationToken);
         }
     }
 
@@ -971,15 +1107,15 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var monitorIcons = icons
             .Where(icon => string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var latticeOriginX = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.X) : 0;
-        var latticeOriginY = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.Y) : 0;
+        var latticeOriginX = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.X), cellWidth);
+        var latticeOriginY = ComputeLatticeOrigin(monitorIcons.Select(icon => icon.Y), cellHeight);
 
-        var groupPaths = orderedItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var groupKeys = orderedItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var occupied = new HashSet<(int X, int Y)>();
         foreach (var icon in monitorIcons)
         {
-            // 含系统虚拟图标（此电脑 / 回收站 / 控制面板等，FilePath 为 null）：它们同样占用桌面网格槽位
-            var isGroupOwned = !string.IsNullOrWhiteSpace(icon.FilePath) && groupPaths.Contains(icon.FilePath);
+            // 含未归入本组的系统虚拟图标（此电脑 / 回收站 / 控制面板等）：它们同样占用桌面网格槽位
+            var isGroupOwned = !string.IsNullOrWhiteSpace(icon.Key) && groupKeys.Contains(icon.Key);
             if (!isGroupOwned)
             {
                 occupied.Add((icon.X, icon.Y));
@@ -1025,13 +1161,25 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             orderedItems.Count);
 
         var moveCount = Math.Min(slots.Count, orderedItems.Count);
+        var moves = new List<DesktopIconMove>(moveCount);
         for (int index = 0; index < moveCount; index++)
         {
-            await _iconHost.SetIconPositionAsync(
-                orderedItems[index].FilePath,
-                group.MonitorId,
-                slots[index],
-                cancellationToken);
+            var target = slots[index];
+            var itemKey = orderedItems[index].FilePath;
+            if (iconMap.TryGetValue(itemKey, out var currentIcon) &&
+                string.Equals(currentIcon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase) &&
+                currentIcon.X == target.X &&
+                currentIcon.Y == target.Y)
+            {
+                continue;
+            }
+
+            moves.Add(new DesktopIconMove(itemKey, target));
+        }
+
+        if (moves.Count > 0)
+        {
+            await _iconHost.SetIconPositionsAsync(group.MonitorId, moves, cancellationToken);
         }
 
         if (moveCount < orderedItems.Count)
@@ -1040,14 +1188,30 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         }
     }
 
+    private static int ComputeLatticeOrigin(IEnumerable<int> positions, int cellSize)
+    {
+        if (cellSize <= 0)
+        {
+            return 0;
+        }
+
+        foreach (var position in positions)
+        {
+            var remainder = position % cellSize;
+            return remainder < 0 ? remainder + cellSize : remainder;
+        }
+
+        return 0;
+    }
+
     private static Dictionary<string, DesktopIconInfo> BuildIconMap(IReadOnlyList<DesktopIconInfo> icons)
     {
         var map = new Dictionary<string, DesktopIconInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var icon in icons)
         {
-            if (!string.IsNullOrWhiteSpace(icon.FilePath))
+            if (!string.IsNullOrWhiteSpace(icon.Key))
             {
-                map[icon.FilePath] = icon;
+                map[icon.Key] = icon;
             }
         }
 

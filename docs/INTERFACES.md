@@ -135,9 +135,13 @@ public sealed class DesktopIconInfo
 {
     /// <summary>文件系统路径；系统虚拟图标（此电脑、回收站等）为 null。</summary>
     public string? FilePath { get; init; }
+    /// <summary>图标唯一标识：文件系统图标为文件路径；系统虚拟图标为 shell:&lt;PIDL 十六进制&gt;。</summary>
+    public string? ItemKey { get; init; }
+    /// <summary>分组归属、图标移动与事件识别统一使用的标识（未设置 ItemKey 时回退为 FilePath）。</summary>
+    public string Key => !string.IsNullOrWhiteSpace(ItemKey) ? ItemKey! : FilePath ?? string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public bool IsFolder { get; init; }
-    public bool IsVirtual => FilePath is null;
+    public bool IsVirtual => string.IsNullOrWhiteSpace(FilePath);
     public string MonitorId { get; init; } = string.Empty;
     /// <summary>相对所属显示器左上角的物理像素坐标（图标单元左上角）。</summary>
     public int X { get; init; }
@@ -513,17 +517,23 @@ public interface IDesktopIconHost
 {
     Task<IReadOnlyList<DesktopIconInfo>> GetIconsAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>将指定文件图标移动到目标位置（相对所属显示器左上角的物理像素）。不移动文件。</summary>
+    /// <summary>将指定图标移动到目标位置（相对所属显示器左上角的物理像素）。不移动文件；itemKey 为 DesktopIconInfo.Key（文件路径或虚拟图标标识）。</summary>
     Task<bool> SetIconPositionAsync(
-        string filePath,
+        string itemKey,
         string monitorId,
         PixelPoint position,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>批量移动多个图标（拖动实时跟随与最终排布），只刷新一次桌面快照，返回成功移动数量。</summary>
+    Task<int> SetIconPositionsAsync(
+        string monitorId,
+        IReadOnlyList<DesktopIconMove> moves,
         CancellationToken cancellationToken = default);
 
     /// <summary>强制重新枚举桌面图标。</summary>
     Task RefreshAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>桌面图标新增 / 删除 / 重命名 / 移动或需全量刷新。</summary>
+    /// <summary>桌面图标新增 / 删除 / 重命名 / 移动或需全量刷新；FilePath 字段承载图标 Key（文件路径或虚拟图标标识）。</summary>
     event EventHandler<DesktopIconsChangedEventArgs>? IconsChanged;
 
     /// <summary>Windows Explorer 重启或桌面 Shell 视图重建。</summary>
@@ -538,6 +548,9 @@ public interface IDesktopGroupPanelHost
 
     /// <summary>标题栏拖动 / 边缘缩放完成后的最终位置、尺寸与所属显示器（M3.2），由上层保存并重排图标。</summary>
     event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanged;
+
+    /// <summary>拖动 / 缩放过程中的实时边界（节流后触发），仅用于图标实时跟随预览，不落库。</summary>
+    event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanging;
 
     Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default);
     Task UpdatePanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default);
@@ -773,7 +786,7 @@ public sealed class NullWallpaperProvider : IWallpaperProvider
 补充约定：
 
 - `.jpeg` 与 `.jpg` 属同一图片格式族，一并归入图片；原方案列出的其他扩展名之外的类型 V1 一律归入 `Other`，不擅自扩充识别清单。
-- 系统虚拟图标（`FilePath` 为 `null`，如此电脑、回收站）不参与分类与自动整理。
+- 系统虚拟图标（`FilePath` 为 `null`，如此电脑、回收站、控制面板）以 `DesktopIconInfo.Key = shell:<PIDL 十六进制>` 作为稳定标识参与分类、自动整理、拖入分组与随分组移动（2026-12-21 修订，原 D-3 为不参与）；无扩展名，按 `IsFolder` 归入文件夹类（回收站 / 此电脑）或其他类（控制面板等）。
 - 自动整理只处理未分组项目；目标分组按 `TargetGroupName`（分类中文名：`应用程序`、`图片`、`文档`、`视频`、`文件夹`、`其他`）复用或创建（待确认项 D-1）。
 - 自动整理只更新 `DesktopItems` 归属与图标显示位置，不移动、不重命名、不删除源文件。
 

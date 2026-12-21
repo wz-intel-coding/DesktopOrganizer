@@ -26,7 +26,7 @@ public static class DesktopItemClassifier
         ".mp4", ".avi", ".mov"
     };
 
-    /// <summary>按分类规则判定单个桌面项目类别（D-3 虚拟项目不参与，由调用方先过滤 FilePath 为空的项目）。</summary>
+    /// <summary>按分类规则判定单个桌面项目类别（文件夹优先；系统虚拟图标无扩展名，按 IsFolder 归入文件夹或其他）。</summary>
     public static DesktopItemCategory Classify(string filePath, bool isFolder)
     {
         if (isFolder)

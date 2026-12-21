@@ -395,6 +395,59 @@ public sealed class DesktopLayoutCoordinatorTests
     }
 
     [Fact]
+    public async Task VirtualIcon_MovedIntoGroup_IsAssignedAndFollowsGroupMove()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "文件夹", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        harness.AddVirtualIcon("shell:recycle", "回收站", isFolder: true, 150, 2);
+        await harness.Coordinator.InitializeAsync();
+
+        // 用户把回收站拖入分组内容区 → 按虚拟图标 Key 写入归属并排入内容区首个空槽
+        harness.IconHost.SimulateUserMove("shell:recycle", 1415, 704);
+        await WaitUntilAsync(async () =>
+            (await harness.ItemService.GetByFilePathAsync("shell:recycle"))?.GroupId == group.Id);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition("shell:recycle"));
+
+        // 拖动分组面板后，回收站跟随移动到新内容区槽位
+        harness.PanelHost.RaiseBoundsChanged(group.Id, MonitorId, new PixelRect(400, 300, 900, 640));
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.X == 400 && saved.Y == 300;
+        });
+        await WaitUntilAsync(() => Task.FromResult(harness.IconHost.GetPosition("shell:recycle") == (495, 470)));
+        Assert.Equal((495, 470), harness.IconHost.GetPosition("shell:recycle"));
+    }
+
+    [Fact]
+    public async Task PanelBoundsChanging_PreviewsIconsWithoutPersisting_ThenBoundsChangedPersists()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "常用软件", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        await harness.ItemService.AssignToGroupAsync(@"C:\D\a.txt", "a.txt", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+
+        // 拖动过程中：图标实时跟随到新边界对应槽位，但数据库尚未保存新位置
+        harness.PanelHost.RaiseBoundsChanging(group.Id, MonitorId, new PixelRect(400, 300, 900, 640));
+        await WaitUntilAsync(() => Task.FromResult(harness.IconHost.GetPosition(@"C:\D\a.txt") == (495, 470)));
+        var during = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(during);
+        Assert.Equal((1250, 620), (during.X, during.Y));
+
+        // 拖动结束：落库最终边界并保持图标位置
+        harness.PanelHost.RaiseBoundsChanged(group.Id, MonitorId, new PixelRect(400, 300, 900, 640));
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.X == 400 && saved.Y == 300 && saved.Width == 900 && saved.Height == 640;
+        });
+        Assert.Equal((495, 470), harness.IconHost.GetPosition(@"C:\D\a.txt"));
+    }
+
+    [Fact]
     public async Task MonitorsChanged_MigratesGroupToPrimary_AndRestoresWhenMonitorReturns()
     {
         using var harness = new CoordinatorHarness();
@@ -555,6 +608,22 @@ public sealed class DesktopLayoutCoordinatorTests
             });
         }
 
+        public void AddVirtualIcon(string itemKey, string displayName, bool isFolder, int x, int y)
+        {
+            IconHost.Icons.Add(new DesktopIconInfo
+            {
+                FilePath = null,
+                ItemKey = itemKey,
+                DisplayName = displayName,
+                IsFolder = isFolder,
+                MonitorId = MonitorId,
+                X = x,
+                Y = y,
+                Width = 115,
+                Height = 117
+            });
+        }
+
         public void Dispose() => Coordinator.Dispose();
     }
 
@@ -703,12 +772,12 @@ public sealed class DesktopLayoutCoordinatorTests
         }
 
         public Task<bool> SetIconPositionAsync(
-            string filePath,
+            string itemKey,
             string monitorId,
             PixelPoint position,
             CancellationToken cancellationToken = default)
         {
-            var icon = Icons.FirstOrDefault(i => string.Equals(i.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+            var icon = Icons.FirstOrDefault(i => string.Equals(i.Key, itemKey, StringComparison.OrdinalIgnoreCase));
             if (icon is null)
             {
                 return Task.FromResult(false);
@@ -718,6 +787,7 @@ public sealed class DesktopLayoutCoordinatorTests
             Icons[index] = new DesktopIconInfo
             {
                 FilePath = icon.FilePath,
+                ItemKey = icon.ItemKey,
                 DisplayName = icon.DisplayName,
                 IsFolder = icon.IsFolder,
                 MonitorId = monitorId,
@@ -729,21 +799,39 @@ public sealed class DesktopLayoutCoordinatorTests
             return Task.FromResult(true);
         }
 
+        public async Task<int> SetIconPositionsAsync(
+            string monitorId,
+            IReadOnlyList<DesktopIconMove> moves,
+            CancellationToken cancellationToken = default)
+        {
+            var moved = 0;
+            foreach (var move in moves)
+            {
+                if (await SetIconPositionAsync(move.ItemKey, monitorId, move.Position, cancellationToken))
+                {
+                    moved++;
+                }
+            }
+
+            return moved;
+        }
+
         public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public (int X, int Y) GetPosition(string path)
+        public (int X, int Y) GetPosition(string itemKey)
         {
-            var icon = Icons.First(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            var icon = Icons.First(i => string.Equals(i.Key, itemKey, StringComparison.OrdinalIgnoreCase));
             return (icon.X, icon.Y);
         }
 
-        public void SimulateUserMove(string path, int x, int y)
+        public void SimulateUserMove(string itemKey, int x, int y)
         {
-            var icon = Icons.First(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            var icon = Icons.First(i => string.Equals(i.Key, itemKey, StringComparison.OrdinalIgnoreCase));
             var index = Icons.IndexOf(icon);
             Icons[index] = new DesktopIconInfo
             {
                 FilePath = icon.FilePath,
+                ItemKey = icon.ItemKey,
                 DisplayName = icon.DisplayName,
                 IsFolder = icon.IsFolder,
                 MonitorId = icon.MonitorId,
@@ -755,17 +843,18 @@ public sealed class DesktopLayoutCoordinatorTests
             IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
             {
                 Kind = DesktopChangeKind.Moved,
-                FilePath = path
+                FilePath = icon.Key
             });
         }
 
         public void SimulateRename(string oldPath, string newPath, string newDisplayName)
         {
-            var icon = Icons.First(i => string.Equals(i.FilePath, oldPath, StringComparison.OrdinalIgnoreCase));
+            var icon = Icons.First(i => string.Equals(i.Key, oldPath, StringComparison.OrdinalIgnoreCase));
             var index = Icons.IndexOf(icon);
             Icons[index] = new DesktopIconInfo
             {
                 FilePath = newPath,
+                ItemKey = null,
                 DisplayName = newDisplayName,
                 IsFolder = icon.IsFolder,
                 MonitorId = icon.MonitorId,
@@ -782,13 +871,13 @@ public sealed class DesktopLayoutCoordinatorTests
             });
         }
 
-        public void SimulateRemove(string path)
+        public void SimulateRemove(string itemKey)
         {
-            Icons.RemoveAll(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            Icons.RemoveAll(i => string.Equals(i.Key, itemKey, StringComparison.OrdinalIgnoreCase));
             IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
             {
                 Kind = DesktopChangeKind.Removed,
-                FilePath = path
+                FilePath = itemKey
             });
         }
 
@@ -796,6 +885,7 @@ public sealed class DesktopLayoutCoordinatorTests
             new()
             {
                 FilePath = icon.FilePath,
+                ItemKey = icon.ItemKey,
                 DisplayName = icon.DisplayName,
                 IsFolder = icon.IsFolder,
                 MonitorId = icon.MonitorId,
@@ -818,8 +908,13 @@ public sealed class DesktopLayoutCoordinatorTests
 
         public event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanged;
 
+        public event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanging;
+
         public void RaiseBoundsChanged(string groupId, string monitorId, PixelRect bounds) =>
             BoundsChanged?.Invoke(this, new DesktopGroupBoundsChangedEventArgs(groupId, monitorId, bounds));
+
+        public void RaiseBoundsChanging(string groupId, string monitorId, PixelRect bounds) =>
+            BoundsChanging?.Invoke(this, new DesktopGroupBoundsChangedEventArgs(groupId, monitorId, bounds));
 
         public Task ShowPanelAsync(DesktopGroupPanel panel, CancellationToken cancellationToken = default)
         {

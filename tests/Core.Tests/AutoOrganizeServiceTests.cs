@@ -58,7 +58,7 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Preview_GroupsUngroupedItemsByCategory_ExcludesVirtualAndAssigned()
+    public async Task Preview_GroupsUngroupedItemsByCategory_IncludesVirtualIcons_ExcludesAssigned()
     {
         var existing = await _groupService.CreateGroupAsync("文档", MonitorId, new PixelRect(0, 0, 320, 360));
         _icons.Icons.AddRange(new[]
@@ -70,16 +70,8 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
             Icon(@"C:\D\photo.jpeg", "photo.jpeg", false),
             Icon(@"C:\D\movie.mp4", "movie.mp4", false),
             Icon(@"C:\D\data.bin", "data.bin", false),
-            new DesktopIconInfo
-            {
-                FilePath = null,
-                DisplayName = "此电脑",
-                MonitorId = MonitorId,
-                X = 0,
-                Y = 0,
-                Width = 115,
-                Height = 117
-            }
+            VirtualIcon("shell:recycle", "回收站", isFolder: true),
+            VirtualIcon("shell:control", "控制面板", isFolder: false)
         });
         await _itemService.AssignToGroupAsync(@"C:\D\already.txt", "already.txt", existing.Id);
         var service = CreateService();
@@ -94,12 +86,13 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
         Assert.True(document.TargetGroupExists);
         Assert.Equal([@"C:\D\a.pdf"], document.Items.Select(item => item.FilePath));
 
+        // 系统虚拟图标（回收站等）同样参与分类：回收站为文件夹类，控制面板为其他类
         var folder = preview.Categories.Single(category => category.Category == DesktopItemCategory.Folder);
         Assert.False(folder.TargetGroupExists);
-        Assert.Equal([@"C:\D\folder.txt"], folder.Items.Select(item => item.FilePath));
+        Assert.Equal([@"C:\D\folder.txt", "shell:recycle"], folder.Items.Select(item => item.Key));
 
         var other = preview.Categories.Single(category => category.Category == DesktopItemCategory.Other);
-        Assert.Equal([@"C:\D\data.bin"], other.Items.Select(item => item.FilePath));
+        Assert.Equal([@"C:\D\data.bin", "shell:control"], other.Items.Select(item => item.Key));
     }
 
     [Fact]
@@ -111,7 +104,8 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
         {
             Icon(@"C:\D\a.pdf", "a.pdf", false),
             Icon(@"C:\D\setup.exe", "setup.exe", false),
-            Icon(@"C:\D\folder1", "folder1", true)
+            Icon(@"C:\D\folder1", "folder1", true),
+            VirtualIcon("shell:recycle", "回收站", isFolder: true)
         });
         var service = CreateService();
         var preview = await service.PreviewAsync();
@@ -132,6 +126,10 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
         Assert.Equal(
             folderGroup.Id,
             (await _itemService.GetByFilePathAsync(@"C:\D\folder1"))!.GroupId);
+        // 虚拟图标以 Key（shell:recycle）写入归属记录
+        Assert.Equal(
+            folderGroup.Id,
+            (await _itemService.GetByFilePathAsync("shell:recycle"))!.GroupId);
 
         // 幂等：再次预览不应包含已归类的项目
         var secondPreview = await service.PreviewAsync();
@@ -145,6 +143,20 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
         new()
         {
             FilePath = path,
+            DisplayName = displayName,
+            IsFolder = isFolder,
+            MonitorId = MonitorId,
+            X = 0,
+            Y = 0,
+            Width = 115,
+            Height = 117
+        };
+
+    private static DesktopIconInfo VirtualIcon(string itemKey, string displayName, bool isFolder) =>
+        new()
+        {
+            FilePath = null,
+            ItemKey = itemKey,
             DisplayName = displayName,
             IsFolder = isFolder,
             MonitorId = MonitorId,
@@ -174,10 +186,15 @@ public sealed class AutoOrganizeServiceTests : IAsyncLifetime
             Task.FromResult<IReadOnlyList<DesktopIconInfo>>(Icons.ToList());
 
         public Task<bool> SetIconPositionAsync(
-            string filePath,
+            string itemKey,
             string monitorId,
             PixelPoint position,
             CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public Task<int> SetIconPositionsAsync(
+            string monitorId,
+            IReadOnlyList<DesktopIconMove> moves,
+            CancellationToken cancellationToken = default) => Task.FromResult(moves.Count);
 
         public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
