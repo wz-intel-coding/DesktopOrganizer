@@ -994,4 +994,4 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `DdwWallpaperProvider` | `src/DesktopOrganizer.Wallpapers/Ddw/DdwWallpaperProvider.cs` | 导入 / 扫描 / 应用（按时间提取图片并设置桌面）/ 删除本地 DDW 主题库 |
 | `WallpaperEngineScanner` / `WallpaperEngineProvider` | `src/DesktopOrganizer.Wallpapers/WallpaperEngine/` | 定位 Steam 库并扫描 `steamapps/workshop/content/431960` 下 `project.json`；应用时调用 `wallpaper64.exe -control openWallpaper -file "<project.json>"` |
 | `WallpaperManager` | `src/DesktopOrganizer.Wallpapers/WallpaperManager.cs` | 聚合两类提供者；状态持久化 `wallpapers/state.json`；DDW 启动恢复与定时切换（`Timer`） |
-| 本地存储 | `%AppData%\DesktopOrganizer\` | `wallpapers/ddw/*.ddw`（导入主题库）、`wallpapers/state.json`（当前激活壁纸）、`cache/wallpapers/ddw/`（预览与当前提取图片） |
+| 本地存储 | `%AppData%\DesktopOrganizer\` | `wallpapers/ddw/`（DDW 主题库：支持平铺 `.ddw`、子文件夹内 `.ddw`、解压后的 `theme.json` 主题文件夹，递归扫描）、`wallpapers/wallpaper-engine/`（本地 Wallpaper Engine 壁纸库：每张壁纸一个文件夹，内含 `project.json`，与 Steam 创意工坊合并扫描且本地优先）、`wallpapers/state.json`（当前激活壁纸）、`cache/wallpapers/ddw/`（预览与当前提取图片） |

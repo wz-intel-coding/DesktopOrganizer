@@ -31,6 +31,10 @@
                             Orientation="Horizontal"
                             VerticalAlignment="Bottom"
                             Margin="16,0,0,0">
+                    <Button Content="打开壁纸文件夹"
+                            Command="{Binding OpenFolderCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0" />
                     <Button Content="导入 DDW 文件"
                             Command="{Binding ImportDdwCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
@@ -68,6 +72,10 @@
                     <TextBlock Text="{Binding LibrarySummary}"
                                Style="{StaticResource MutedTextStyle}"
                                Margin="0,6,0,0" />
+                    <TextBlock Text="壁纸库目录：%AppData%\DesktopOrganizer\wallpapers\ddw（支持平铺 .ddw、子文件夹内的 .ddw 或解压后的 theme.json 主题文件夹）与 wallpapers\wallpaper-engine（每张 Wallpaper Engine 壁纸一个文件夹，内含 project.json）；点击「打开壁纸文件夹」可直接放入，再点「重新扫描」即可加载。"
+                               Style="{StaticResource MutedTextStyle}"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0" />
                     <TextBlock Text="DDW 主题按本地固定时段自动切换：日出 06:00–08:59、白天 09:00–16:59、日落 17:00–18:59、夜间 19:00–05:59；各时段内按经过时间顺序使用对应图片。Wallpaper Engine 壁纸由官方 wallpaper64.exe 负责播放。"
                                Style="{StaticResource MutedTextStyle}"
                                TextWrapping="Wrap"
@@ -86,7 +94,7 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-                <TextBlock Text="暂未发现壁纸资源。可点击右上角「导入 DDW 文件」导入动态壁纸主题；若已安装 Wallpaper Engine，会自动扫描其创意工坊本地资源。"
+                <TextBlock Text="暂未发现壁纸资源。可点击右上角「打开壁纸文件夹」把壁纸文件复制到壁纸库目录（ddw / wallpaper-engine），或点击「导入 DDW 文件」导入动态壁纸主题；若已安装 Wallpaper Engine，也会自动扫描其 Steam 创意工坊本地资源。"
                            Style="{StaticResource BodyTextStyle}"
                            TextWrapping="Wrap" />
             </Border>

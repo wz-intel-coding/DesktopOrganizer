@@ -73,20 +73,54 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
             return Array.Empty<WallpaperItem>();
         }
 
+        // 支持三种放置方式：壁纸库根目录平铺 .ddw、子文件夹内的 .ddw、解压后的主题文件夹（根目录含 theme.json）
+        var candidates = new List<(string SourcePath, string RelativeKey)>();
+        foreach (var file in Directory.EnumerateFiles(_libraryDirectory, "*.ddw", SearchOption.AllDirectories)
+                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            var relative = Path.GetRelativePath(_libraryDirectory, file);
+            candidates.Add((file, Path.ChangeExtension(relative, null)));
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(_libraryDirectory, "*", SearchOption.AllDirectories)
+                     .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(Path.Combine(directory, "theme.json")))
+            {
+                continue;
+            }
+
+            // 文件夹内直接放了 .ddw 时以 .ddw 为准，避免同一主题重复出现
+            if (Directory.EnumerateFiles(directory, "*.ddw", SearchOption.TopDirectoryOnly).Any())
+            {
+                continue;
+            }
+
+            candidates.Add((directory, Path.GetRelativePath(_libraryDirectory, directory)));
+        }
+
         var items = new List<WallpaperItem>();
-        foreach (var file in Directory.EnumerateFiles(_libraryDirectory, "*.ddw", SearchOption.TopDirectoryOnly)
-                     .OrderBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase))
+        var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in candidates.OrderBy(item => item.RelativeKey, StringComparer.OrdinalIgnoreCase))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var itemId = candidate.RelativeKey;
+            var suffix = 2;
+            while (!usedIds.Add(itemId))
+            {
+                itemId = $"{candidate.RelativeKey}_{suffix++}";
+            }
+
             try
             {
-                var theme = DdwThemeParser.Parse(file);
-                var previewPath = EnsurePreview(file, theme);
-                items.Add(BuildItem(file, theme, previewPath));
+                var theme = DdwThemeParser.Parse(candidate.SourcePath);
+                var previewPath = EnsurePreview(candidate.SourcePath, theme, itemId);
+                items.Add(BuildItem(candidate.SourcePath, theme, previewPath, itemId));
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                _logger?.Warn($"跳过无法解析的 DDW 主题 {Path.GetFileName(file)}：{ex.Message}");
+                usedIds.Remove(itemId);
+                _logger?.Warn($"跳过无法解析的 DDW 主题 {candidate.SourcePath}：{ex.Message}");
             }
         }
 
@@ -120,9 +154,9 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
 
         var itemId = Path.GetFileNameWithoutExtension(targetPath);
         DeleteCachedFiles(itemId, keepPath: null);
-        var previewPath = EnsurePreview(targetPath, theme);
+        var previewPath = EnsurePreview(targetPath, theme, itemId);
         _logger?.Info($"已导入 DDW 主题：{theme.DisplayName}（{targetPath}）");
-        return BuildItem(targetPath, theme, previewPath);
+        return BuildItem(targetPath, theme, previewPath, itemId);
     }
 
     private DdwSelection ApplyAtCore(WallpaperItem item, DateTime localTime, CancellationToken cancellationToken)
@@ -133,9 +167,9 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
             throw new ArgumentException("该壁纸条目不是 DDW 主题。", nameof(item));
         }
 
-        if (!File.Exists(item.SourcePath))
+        if (!File.Exists(item.SourcePath) && !Directory.Exists(item.SourcePath))
         {
-            throw new FileNotFoundException("DDW 主题文件不存在。", item.SourcePath);
+            throw new FileNotFoundException("DDW 主题不存在。", item.SourcePath);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -178,6 +212,11 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
         {
             File.Delete(item.SourcePath);
         }
+        else if (Directory.Exists(item.SourcePath) &&
+                 !string.Equals(Path.GetFullPath(item.SourcePath), Path.GetFullPath(_libraryDirectory), StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.Delete(item.SourcePath, recursive: true);
+        }
 
         // 保留已应用到桌面的 active 缓存图片，避免删除主题后当前壁纸引用失效；仅清理预览图
         var cacheDirectory = Path.Combine(_cacheDirectory, "ddw");
@@ -200,7 +239,7 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
         _logger?.Info($"已删除 DDW 主题：{item.Name}");
     }
 
-    private string? EnsurePreview(string ddwPath, DdwTheme theme)
+    private string? EnsurePreview(string sourcePath, DdwTheme theme, string itemId)
     {
         var previewSlot = theme.DayImages.FirstOrDefault()
                           ?? theme.SunriseImages.FirstOrDefault()
@@ -211,7 +250,7 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
             return null;
         }
 
-        var safeId = SanitizeFileId(Path.GetFileNameWithoutExtension(ddwPath));
+        var safeId = SanitizeFileId(itemId);
         var extension = Path.GetExtension(previewSlot.EntryName);
         if (string.IsNullOrWhiteSpace(extension))
         {
@@ -223,11 +262,11 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
         {
             try
             {
-                DdwThemeParser.ExtractEntry(ddwPath, previewSlot.EntryName, previewPath);
+                DdwThemeParser.ExtractEntry(sourcePath, previewSlot.EntryName, previewPath);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                _logger?.Warn($"提取 DDW 预览图失败（{Path.GetFileName(ddwPath)}）：{ex.Message}");
+                _logger?.Warn($"提取 DDW 预览图失败（{sourcePath}）：{ex.Message}");
                 return null;
             }
         }
@@ -264,15 +303,15 @@ public sealed class DdwWallpaperProvider : IWallpaperProvider
         }
     }
 
-    private static WallpaperItem BuildItem(string ddwPath, DdwTheme theme, string? previewPath) =>
+    private static WallpaperItem BuildItem(string sourcePath, DdwTheme theme, string? previewPath, string itemId) =>
         new()
         {
-            Id = Path.GetFileNameWithoutExtension(ddwPath),
+            Id = itemId,
             Name = theme.DisplayName,
             PreviewPath = previewPath,
             Description = string.IsNullOrWhiteSpace(theme.ImageCredits) ? null : $"图片署名：{theme.ImageCredits}",
             Type = "DDW",
-            SourcePath = ddwPath,
+            SourcePath = sourcePath,
             Source = WallpaperSource.Ddw,
             IsInstalled = true
         };

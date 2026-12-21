@@ -14,17 +14,20 @@ public sealed class WallpaperEngineProvider : IWallpaperProvider
     private readonly string? _executablePath;
     private readonly Action<ProcessStartInfo>? _processStarter;
     private readonly IAppLogger? _logger;
+    private readonly string? _localLibraryDirectory;
 
     public WallpaperEngineProvider(
         IReadOnlyList<string>? workshopDirectories = null,
         string? executablePath = null,
         Action<ProcessStartInfo>? processStarter = null,
-        IAppLogger? logger = null)
+        IAppLogger? logger = null,
+        string? localLibraryDirectory = null)
     {
         _workshopDirectories = workshopDirectories;
         _executablePath = executablePath;
         _processStarter = processStarter;
         _logger = logger;
+        _localLibraryDirectory = localLibraryDirectory;
     }
 
     public string Id => "wallpaper-engine";
@@ -34,6 +37,26 @@ public sealed class WallpaperEngineProvider : IWallpaperProvider
     public IReadOnlyList<string> ResolveWorkshopDirectories() =>
         _workshopDirectories ?? WallpaperEngineScanner.FindWorkshopDirectories();
 
+    /// <summary>扫描根目录：优先软件本地壁纸库（wallpapers\wallpaper-engine），再合并 Steam 创意工坊目录。</summary>
+    public IReadOnlyList<string> ResolveScanDirectories()
+    {
+        var directories = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_localLibraryDirectory))
+        {
+            directories.Add(_localLibraryDirectory);
+        }
+
+        foreach (var directory in ResolveWorkshopDirectories())
+        {
+            if (!directories.Contains(directory, StringComparer.OrdinalIgnoreCase))
+            {
+                directories.Add(directory);
+            }
+        }
+
+        return directories;
+    }
+
     public string? ResolveExecutablePath() =>
         _executablePath ?? WallpaperEngineScanner.FindExecutable();
 
@@ -42,12 +65,13 @@ public sealed class WallpaperEngineProvider : IWallpaperProvider
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var items = new List<WallpaperItem>();
-            foreach (var directory in ResolveWorkshopDirectories())
+            foreach (var directory in ResolveScanDirectories())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 foreach (var item in WallpaperEngineScanner.ScanWorkshopDirectory(directory, _logger))
                 {
-                    if (seen.Add($"{directory}|{item.Id}"))
+                    // 按资源 Id 去重：本地壁纸库优先于 Steam 创意工坊中的同名资源
+                    if (seen.Add(item.Id))
                     {
                         items.Add(item);
                     }

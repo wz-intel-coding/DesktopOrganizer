@@ -113,6 +113,29 @@ internal static class DdwTestArchive
             ("wall_5.jpeg", "IMG5"));
     }
 
+    public static string CreateExtractedTheme(string directory, string? displayName = null)
+    {
+        Directory.CreateDirectory(directory);
+        var json = $$"""
+            {
+              "imageFilename": "wall_*.jpeg",
+              "displayName": "{{displayName ?? "Extracted Theme"}}",
+              "imageCredits": "Unit Test",
+              "sunriseImageList": [2],
+              "dayImageList": [3, 4],
+              "sunsetImageList": [5],
+              "nightImageList": [1]
+            }
+            """;
+        File.WriteAllText(Path.Combine(directory, "theme.json"), json);
+        for (var index = 1; index <= 5; index++)
+        {
+            File.WriteAllText(Path.Combine(directory, $"wall_{index}.jpeg"), $"IMG{index}");
+        }
+
+        return directory;
+    }
+
     private static void AddEntry(ZipArchive archive, string entryName, string content)
     {
         var entry = archive.CreateEntry(entryName);

@@ -50,6 +50,56 @@ public sealed class WallpaperEngineTests
     }
 
     [Fact]
+    public async Task Scan_MergesLocalLibraryAndSteamWorkshop_LocalWinsOnDuplicateId()
+    {
+        using var temp = new TempDirectory();
+        var localLibrary = temp.Combine("local-library");
+        var workshop = temp.Combine("workshop");
+        CreateProject(localLibrary, "111", new
+        {
+            title = "Local Scene",
+            type = "scene",
+            file = "scene.json",
+            preview = "preview.jpg"
+        }, withPreview: true);
+        CreateProject(localLibrary, "333", new
+        {
+            title = "Local Only",
+            type = "video",
+            file = "video.mp4"
+        }, withPreview: false);
+        CreateProject(workshop, "111", new
+        {
+            title = "Steam Scene",
+            type = "scene",
+            file = "scene.json"
+        }, withPreview: false);
+        CreateProject(workshop, "222", new
+        {
+            title = "Steam Only",
+            type = "video",
+            file = "video.mp4"
+        }, withPreview: false);
+
+        var provider = new WallpaperEngineProvider(
+            workshopDirectories: new[] { workshop },
+            executablePath: "x",
+            localLibraryDirectory: localLibrary);
+
+        var scanDirectories = provider.ResolveScanDirectories();
+        Assert.Equal([localLibrary, workshop], scanDirectories);
+
+        var items = await provider.ScanAsync();
+
+        Assert.Equal(3, items.Count);
+        var duplicate = items.Single(item => item.Id == "111");
+        Assert.Equal("Local Scene", duplicate.Name);
+        Assert.Equal(Path.Combine(localLibrary, "111", "project.json"), duplicate.SourcePath);
+        Assert.Contains(items, item => item.Id == "222" && item.Name == "Steam Only");
+        Assert.Contains(items, item => item.Id == "333" && item.Name == "Local Only");
+    }
+
+    [Fact]
     public async Task Apply_InvokesWallpaperEngineCommandLine()
     {
         using var temp = new TempDirectory();

@@ -42,6 +42,9 @@ public partial class WallpapersViewModel : ObservableObject
     /// <summary>由 UI 层注入：删除 DDW 主题二次确认。</summary>
     public Func<string, bool>? ConfirmRemove { get; set; }
 
+    /// <summary>由 UI 层注入：打开本地壁纸库文件夹。</summary>
+    public Action? OpenWallpaperFolder { get; set; }
+
     public WallpapersViewModel(WallpaperManager manager)
     {
         _manager = manager ?? throw new ArgumentNullException(nameof(manager));
@@ -144,6 +147,20 @@ public partial class WallpapersViewModel : ObservableObject
     {
         StatusMessage = string.Empty;
         return RefreshAsync();
+    }
+
+    [RelayCommand]
+    private void OpenFolder()
+    {
+        try
+        {
+            OpenWallpaperFolder?.Invoke();
+            StatusMessage = "已打开壁纸库文件夹，可把壁纸文件复制到 ddw 或 wallpaper-engine 目录后点击「重新扫描」。";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"打开壁纸文件夹失败：{ex.Message}";
+        }
     }
 
     [RelayCommand]

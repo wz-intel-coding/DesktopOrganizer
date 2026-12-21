@@ -19,6 +19,8 @@ public sealed class AppPaths
 
     public string DdwWallpapersDirectory => Path.Combine(WallpapersDirectory, "ddw");
 
+    public string LocalWallpaperEngineDirectory => Path.Combine(WallpapersDirectory, "wallpaper-engine");
+
     public string WallpaperCacheDirectory => Path.Combine(CacheDirectory, "wallpapers");
 
     public string WallpaperStatePath => Path.Combine(WallpapersDirectory, "state.json");
@@ -47,6 +49,7 @@ public sealed class AppPaths
         Directory.CreateDirectory(CacheDirectory);
         Directory.CreateDirectory(WallpapersDirectory);
         Directory.CreateDirectory(DdwWallpapersDirectory);
+        Directory.CreateDirectory(LocalWallpaperEngineDirectory);
         Directory.CreateDirectory(WallpaperCacheDirectory);
     }
 }

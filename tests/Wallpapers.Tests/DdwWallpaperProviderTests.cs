@@ -56,6 +56,44 @@ public sealed class DdwWallpaperProviderTests
     }
 
     [Fact]
+    public async Task Scan_SupportsSubfolderArchiveAndExtractedThemeFolder()
+    {
+        using var temp = new TempDirectory();
+        var libraryDir = temp.Combine("library");
+        Directory.CreateDirectory(libraryDir);
+        var subFolder = Path.Combine(libraryDir, "SubTheme");
+        Directory.CreateDirectory(subFolder);
+        var nestedDdw = DdwTestArchive.CreateStandardTheme(subFolder, "NestedTheme.ddw");
+        var extractedFolder = DdwTestArchive.CreateExtractedTheme(Path.Combine(libraryDir, "Extracted Theme"), "Extracted Theme");
+        var wallpaperService = new FakeDesktopWallpaperService();
+        var provider = new DdwWallpaperProvider(libraryDir, temp.Combine("cache"), wallpaperService, new FakeLogger());
+
+        var items = await provider.ScanAsync();
+
+        Assert.Equal(2, items.Count);
+        var nested = items.Single(item => item.SourcePath == nestedDdw);
+        Assert.Equal(Path.Combine("SubTheme", "NestedTheme"), nested.Id);
+        Assert.True(File.Exists(nested.PreviewPath));
+        var extracted = items.Single(item => item.SourcePath == extractedFolder);
+        Assert.Equal("Extracted Theme", extracted.Id);
+        Assert.Equal("Extracted Theme", extracted.Name);
+        Assert.True(File.Exists(extracted.PreviewPath));
+
+        // 解压主题文件夹直接按时间提取图片并设置壁纸
+        var selection = await provider.ApplyAtAsync(extracted, new DateTime(2026, 12, 21, 10, 0, 0));
+        Assert.Equal(3, selection.ImageNumber);
+        Assert.NotNull(wallpaperService.LastPath);
+        Assert.Equal("IMG3", await File.ReadAllTextAsync(wallpaperService.LastPath!));
+
+        // 删除解压主题文件夹与子文件夹内的 .ddw 均生效
+        await provider.RemoveAsync(extracted);
+        Assert.False(Directory.Exists(extractedFolder));
+        await provider.RemoveAsync(nested);
+        Assert.False(File.Exists(nestedDdw));
+        Assert.Empty(await provider.ScanAsync());
+    }
+
+    [Fact]
     public async Task Import_RejectsNonDdwOrInvalidFile()
     {
         using var temp = new TempDirectory();

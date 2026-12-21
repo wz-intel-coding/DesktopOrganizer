@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using DesktopOrganizer.App.Services;
@@ -241,7 +242,9 @@ public partial class App : Application
             _paths.WallpaperCacheDirectory,
             desktopWallpaperService,
             _logger);
-        var wallpaperEngineProvider = new WallpaperEngineProvider(logger: _logger);
+        var wallpaperEngineProvider = new WallpaperEngineProvider(
+            logger: _logger,
+            localLibraryDirectory: _paths.LocalWallpaperEngineDirectory);
         _wallpaperManager = new WallpaperManager(
             ddwProvider,
             wallpaperEngineProvider,
@@ -275,7 +278,8 @@ public partial class App : Application
         _wallpapersViewModel = new WallpapersViewModel(_wallpaperManager)
         {
             PickDdwFile = PickDdwFile,
-            ConfirmRemove = ConfirmRemoveWallpaper
+            ConfirmRemove = ConfirmRemoveWallpaper,
+            OpenWallpaperFolder = OpenWallpaperFolder
         };
         _mainViewModel = new MainViewModel(
             _desktopOrganizeViewModel,
@@ -439,11 +443,27 @@ public partial class App : Application
     private bool ConfirmRemoveWallpaper(string name)
     {
         return MessageBox.Show(
-            $"确定要删除 DDW 主题「{name}」吗？\n\n仅删除已导入到软件主题库中的 .ddw 文件，不会修改系统当前桌面壁纸。",
+            $"确定要删除 DDW 主题「{name}」吗？\n\n仅删除软件壁纸库中的主题文件或文件夹，不会修改系统当前桌面壁纸。",
             AppInfo.DisplayName,
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
             MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
+
+    private void OpenWallpaperFolder()
+    {
+        if (_paths is null)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(_paths.WallpapersDirectory);
+        Directory.CreateDirectory(_paths.DdwWallpapersDirectory);
+        Directory.CreateDirectory(_paths.LocalWallpaperEngineDirectory);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_paths.WallpapersDirectory}\"")
+        {
+            UseShellExecute = true
+        });
     }
 
     private void ApplyTheme(AppTheme theme)

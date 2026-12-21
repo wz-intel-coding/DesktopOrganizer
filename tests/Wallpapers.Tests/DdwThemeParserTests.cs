@@ -42,6 +42,20 @@ public sealed class DdwThemeParserTests
     }
 
     [Fact]
+    public void Parse_ReadsExtractedThemeFolder()
+    {
+        using var temp = new TempDirectory();
+        var folder = DdwTestArchive.CreateExtractedTheme(temp.Combine("MyThemeFolder"));
+
+        var theme = DdwThemeParser.Parse(folder);
+
+        Assert.Equal("Extracted Theme", theme.DisplayName);
+        Assert.Equal("Unit Test", theme.ImageCredits);
+        Assert.Equal([3, 4], theme.DayImages.Select(slot => slot.Number));
+        Assert.Equal(["wall_3.jpeg", "wall_4.jpeg"], theme.DayImages.Select(slot => slot.EntryName));
+    }
+
+    [Fact]
     public void Parse_ThrowsForInvalidArchives()
     {
         using var temp = new TempDirectory();
