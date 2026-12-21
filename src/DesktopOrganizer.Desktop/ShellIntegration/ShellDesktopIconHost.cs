@@ -17,7 +17,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
     private readonly IAppLogger? _logger;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _watchTimer;
-    private readonly Dictionary<string, PendingSelfMove> _pendingSelfMoves = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<PendingSelfMove>> _pendingSelfMoves = new(StringComparer.OrdinalIgnoreCase);
     private DesktopShellSession? _session;
     private IntPtr _lastDefView;
     private Dictionary<string, DesktopIconInfo>? _lastSnapshot;
@@ -49,7 +49,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
     }
 
     public Task<bool> SetIconPositionAsync(
-        string filePath,
+        string itemKey,
         string monitorId,
         PixelPoint position,
         CancellationToken cancellationToken = default)
@@ -57,70 +57,145 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         return RunOnUiThreadAsync(() =>
         {
-            if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(monitorId))
+            if (string.IsNullOrWhiteSpace(itemKey))
             {
                 return false;
             }
 
-            var monitor = _monitorService.GetMonitors()
-                .FirstOrDefault(item => string.Equals(item.MonitorId, monitorId, StringComparison.OrdinalIgnoreCase));
+            var monitor = ResolveMonitor(monitorId, "SetIconPositionAsync");
             if (monitor is null)
             {
-                _logger?.Warn($"SetIconPositionAsync: 未找到显示器 {monitorId}");
                 return false;
             }
 
-            if (!DesktopShellSession.TryGetListViewOrigin(out var viewOrigin))
-            {
-                _logger?.Warn("SetIconPositionAsync: 未找到桌面图标视图");
-                return false;
-            }
-
-            var globalPoint = DesktopCoordinateConverter.ToVirtualDesktop(monitor, position);
-            var viewPoint = new POINT
-            {
-                X = globalPoint.X - viewOrigin.X,
-                Y = globalPoint.Y - viewOrigin.Y
-            };
-
-            bool moved = false;
-            for (int attempt = 0; attempt < 2 && !moved; attempt++)
-            {
-                try
-                {
-                    int hr = GetSession().MoveItemByFilePath(filePath, viewPoint);
-                    moved = hr == 0;
-                    if (!moved)
-                    {
-                        if (attempt == 1)
-                        {
-                            _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，路径：{filePath}");
-                        }
-
-                        ResetSession();
-                    }
-                }
-                catch (Exception ex) when (ex is COMException or InvalidOperationException)
-                {
-                    ResetSession();
-                    if (attempt == 1)
-                    {
-                        _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
-                    }
-                }
-            }
-
+            var moved = MoveIconCore(itemKey, monitor, position);
             if (moved)
             {
-                // 记录本次程序自身移动的目标位置：Shell 位置更新可能滞后于调用返回，
-                // 若下一次轮询才看到变化，据此识别为自身移动而不是用户拖动（D-9 折叠释放时尤为关键）
-                _pendingSelfMoves[filePath] = new PendingSelfMove(monitorId, position, DateTime.UtcNow.AddSeconds(3));
                 // 立即刷新基线快照，尽量让自身移动不进入下一次轮询的变化比较
                 _lastSnapshot = CaptureSnapshot(ReadIcons(CancellationToken.None));
             }
 
             return moved;
         });
+    }
+
+    public Task<int> SetIconPositionsAsync(
+        string monitorId,
+        IReadOnlyList<DesktopIconMove> moves,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return RunOnUiThreadAsync(() =>
+        {
+            if (string.IsNullOrWhiteSpace(monitorId) || moves is null || moves.Count == 0)
+            {
+                return 0;
+            }
+
+            var monitor = ResolveMonitor(monitorId, "SetIconPositionsAsync");
+            if (monitor is null)
+            {
+                return 0;
+            }
+
+            var movedCount = 0;
+            foreach (var move in moves)
+            {
+                if (string.IsNullOrWhiteSpace(move.ItemKey))
+                {
+                    continue;
+                }
+
+                if (MoveIconCore(move.ItemKey, monitor, move.Position))
+                {
+                    movedCount++;
+                }
+            }
+
+            if (movedCount > 0)
+            {
+                // 批量移动后只枚举一次桌面刷新基线快照，避免拖动实时跟随期间重复枚举全部图标
+                _lastSnapshot = CaptureSnapshot(ReadIcons(CancellationToken.None));
+            }
+
+            return movedCount;
+        });
+    }
+
+    private MonitorDescriptor? ResolveMonitor(string monitorId, string caller)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId))
+        {
+            return null;
+        }
+
+        var monitor = _monitorService.GetMonitors()
+            .FirstOrDefault(item => string.Equals(item.MonitorId, monitorId, StringComparison.OrdinalIgnoreCase));
+        if (monitor is null)
+        {
+            _logger?.Warn($"{caller}: 未找到显示器 {monitorId}");
+        }
+
+        return monitor;
+    }
+
+    private bool MoveIconCore(string itemKey, MonitorDescriptor monitor, PixelPoint position)
+    {
+        if (!DesktopShellSession.TryGetListViewOrigin(out var viewOrigin))
+        {
+            _logger?.Warn("SetIconPositionAsync: 未找到桌面图标视图");
+            return false;
+        }
+
+        var globalPoint = DesktopCoordinateConverter.ToVirtualDesktop(monitor, position);
+        var viewPoint = new POINT
+        {
+            X = globalPoint.X - viewOrigin.X,
+            Y = globalPoint.Y - viewOrigin.Y
+        };
+
+        bool moved = false;
+        for (int attempt = 0; attempt < 2 && !moved; attempt++)
+        {
+            try
+            {
+                int hr = GetSession().MoveItemByKey(itemKey, viewPoint);
+                moved = hr == 0;
+                if (!moved)
+                {
+                    if (attempt == 1)
+                    {
+                        _logger?.Debug($"SetIconPositionAsync 返回 0x{hr:X8}，图标：{itemKey}");
+                    }
+
+                    ResetSession();
+                }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                ResetSession();
+                if (attempt == 1)
+                {
+                    _logger?.Warn($"SetIconPositionAsync 失败：{ex.Message}");
+                }
+            }
+        }
+
+        if (moved)
+        {
+            // 记录本次程序自身移动的目标位置：Shell 位置更新可能滞后于调用返回，
+            // 若下一次轮询才看到变化，据此识别为自身移动而不是用户拖动（D-9 折叠释放 / 拖动实时跟随尤为关键）。
+            // 拖动实时跟随会连续多次移动同一图标，因此保留最近目标序列，避免中间位置被误判为用户拖动。
+            if (!_pendingSelfMoves.TryGetValue(itemKey, out var targets))
+            {
+                targets = new List<PendingSelfMove>();
+                _pendingSelfMoves[itemKey] = targets;
+            }
+
+            targets.Add(new PendingSelfMove(monitor.MonitorId, position, DateTime.UtcNow.AddSeconds(3)));
+        }
+
+        return moved;
     }
 
     public Task RefreshAsync(CancellationToken cancellationToken = default)
@@ -181,28 +256,36 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         {
             var items = GetSession().EnumerateItems();
             var result = new List<DesktopIconInfo>(items.Count);
+            // IFolderView2.GetSpacing 返回的是主显示器 DPI 下的单元格间距；多显示器不同 DPI 时，
+            // 其它显示器上的图标实际吸附到按该显示器 DPI 缩放后的网格（如主屏 150% 为 115×117，副屏 100% 为 77×78）。
+            var primaryScale = monitors.FirstOrDefault(monitor => monitor.IsPrimary)?.DpiScale ?? 1.0;
+            if (primaryScale <= 0)
+            {
+                primaryScale = 1.0;
+            }
 
             foreach (var item in items)
             {
                 var cellTopLeftGlobal = new PixelPoint(
                     viewOrigin.X + item.Position.X,
                     viewOrigin.Y + item.Position.Y);
-                var centerGlobal = new PixelPoint(
-                    cellTopLeftGlobal.X + item.CellWidth / 2,
-                    cellTopLeftGlobal.Y + item.CellHeight / 2);
-                var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, centerGlobal) ?? monitors[0];
+                var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, cellTopLeftGlobal) ?? monitors[0];
                 var relative = DesktopCoordinateConverter.ToMonitorRelative(monitor, cellTopLeftGlobal);
+                var monitorScale = monitor.DpiScale > 0 ? monitor.DpiScale : 1.0;
+                var cellWidth = Math.Max(1, (int)Math.Round(item.CellWidth * monitorScale / primaryScale));
+                var cellHeight = Math.Max(1, (int)Math.Round(item.CellHeight * monitorScale / primaryScale));
 
                 result.Add(new DesktopIconInfo
                 {
                     FilePath = item.FilePath,
+                    ItemKey = item.ItemKey,
                     DisplayName = item.DisplayName,
                     IsFolder = item.IsFolder,
                     MonitorId = monitor.MonitorId,
                     X = relative.X,
                     Y = relative.Y,
-                    Width = item.CellWidth,
-                    Height = item.CellHeight
+                    Width = cellWidth,
+                    Height = cellHeight
                 });
             }
 
@@ -258,9 +341,13 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         if (_pendingSelfMoves.Count > 0)
         {
             var now = DateTime.UtcNow;
-            foreach (var expired in _pendingSelfMoves.Where(pair => pair.Value.ExpiresUtc < now).Select(pair => pair.Key).ToList())
+            foreach (var pair in _pendingSelfMoves.ToList())
             {
-                _pendingSelfMoves.Remove(expired);
+                pair.Value.RemoveAll(pending => pending.ExpiresUtc < now);
+                if (pair.Value.Count == 0)
+                {
+                    _pendingSelfMoves.Remove(pair.Key);
+                }
             }
         }
 
@@ -275,6 +362,18 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
             if (oldIcon.X != newIcon.X || oldIcon.Y != newIcon.Y ||
                 !string.Equals(oldIcon.MonitorId, newIcon.MonitorId, StringComparison.OrdinalIgnoreCase))
             {
+                if (!string.Equals(oldIcon.MonitorId, newIcon.MonitorId, StringComparison.OrdinalIgnoreCase))
+                {
+                    var monitors = _monitorService.GetMonitors();
+                    var oldMonitorExists = monitors.Any(monitor =>
+                        string.Equals(monitor.MonitorId, oldIcon.MonitorId, StringComparison.OrdinalIgnoreCase));
+                    if (!oldMonitorExists)
+                    {
+                        // 原显示器已断开，系统自动把图标搬到其它显示器：不视为用户拖动，交由 MonitorsChanged 处理
+                        continue;
+                    }
+                }
+
                 if (IsSelfMove(newIcon))
                 {
                     continue;
@@ -283,7 +382,7 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
                 IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
                 {
                     Kind = DesktopChangeKind.Moved,
-                    FilePath = newIcon.FilePath
+                    FilePath = newIcon.Key
                 });
             }
         }
@@ -339,16 +438,33 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
     /// <summary>判断图标的本次位置变化是否正是本程序 SetIconPositionAsync 请求的目标位置。</summary>
     private bool IsSelfMove(DesktopIconInfo icon)
     {
-        if (string.IsNullOrWhiteSpace(icon.FilePath) ||
-            !_pendingSelfMoves.TryGetValue(icon.FilePath, out var pending))
+        if (string.IsNullOrWhiteSpace(icon.Key) ||
+            !_pendingSelfMoves.TryGetValue(icon.Key, out var targets))
         {
             return false;
         }
 
-        _pendingSelfMoves.Remove(icon.FilePath);
-        return string.Equals(pending.MonitorId, icon.MonitorId, StringComparison.OrdinalIgnoreCase) &&
-               pending.Position.X == icon.X &&
-               pending.Position.Y == icon.Y;
+        for (int i = targets.Count - 1; i >= 0; i--)
+        {
+            var pending = targets[i];
+            if (!string.Equals(pending.MonitorId, icon.MonitorId, StringComparison.OrdinalIgnoreCase) ||
+                pending.Position.X != icon.X ||
+                pending.Position.Y != icon.Y)
+            {
+                continue;
+            }
+
+            // 命中该目标位置：移除它及更早的中间目标（Shell 可能按顺序应用多次移动），保留更新的目标
+            targets.RemoveRange(0, i + 1);
+            if (targets.Count == 0)
+            {
+                _pendingSelfMoves.Remove(icon.Key);
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private static Dictionary<string, DesktopIconInfo> CaptureSnapshot(IReadOnlyList<DesktopIconInfo> icons)
@@ -356,9 +472,10 @@ public sealed class ShellDesktopIconHost : IDesktopIconHost, IDisposable
         var snapshot = new Dictionary<string, DesktopIconInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var icon in icons)
         {
-            if (!string.IsNullOrWhiteSpace(icon.FilePath))
+            // 含系统虚拟图标（回收站 / 此电脑等）：统一以 Key 作为快照标识，才能检测其被用户拖动
+            if (!string.IsNullOrWhiteSpace(icon.Key))
             {
-                snapshot[icon.FilePath] = icon;
+                snapshot[icon.Key] = icon;
             }
         }
 

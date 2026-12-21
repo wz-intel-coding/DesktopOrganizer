@@ -5,7 +5,8 @@ namespace DesktopOrganizer.Core.Services;
 
 /// <summary>
 /// M3.6 桌面自动整理（两段式：先预览，用户确认后执行）。
-/// 仅处理未分组且具有文件系统路径（FilePath != null）的桌面项目；仅更新归属记录与图标显示位置，不移动源文件。
+/// 处理所有未分组的桌面项目（含回收站 / 此电脑等系统虚拟图标，以 DesktopIconInfo.Key 作为归属标识）；
+/// 仅更新归属记录与图标显示位置，不移动源文件。
 /// </summary>
 public sealed class AutoOrganizeService : IAutoOrganizeService
 {
@@ -45,25 +46,25 @@ public sealed class AutoOrganizeService : IAutoOrganizeService
     public async Task<AutoOrganizePreview> PreviewAsync(CancellationToken cancellationToken = default)
     {
         var icons = await _iconHost.GetIconsAsync(cancellationToken);
-        var assignedPaths = (await _itemService.GetAllAsync(cancellationToken))
+        var assignedKeys = (await _itemService.GetAllAsync(cancellationToken))
             .Select(item => item.FilePath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var groupNames = (await _groupService.GetGroupsAsync(cancellationToken))
             .Select(group => group.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // D-3：系统虚拟图标（FilePath 为 null）不参与分类；已归入分组的图标不再出现在预览中
+        // 系统虚拟图标（回收站 / 此电脑 / 控制面板等）同样参与分类：统一使用 Key 作为归属标识
         var ungrouped = icons
-            .Where(icon => !string.IsNullOrWhiteSpace(icon.FilePath) && !assignedPaths.Contains(icon.FilePath!))
+            .Where(icon => !string.IsNullOrWhiteSpace(icon.Key) && !assignedKeys.Contains(icon.Key))
             .ToList();
 
         var categories = new List<AutoOrganizeCategory>();
         foreach (var category in CategoryOrder)
         {
             var items = ungrouped
-                .Where(icon => Classify(icon.FilePath!, icon.IsFolder) == category)
+                .Where(icon => Classify(icon.FilePath ?? string.Empty, icon.IsFolder) == category)
                 .OrderBy(icon => icon.DisplayName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(icon => icon.FilePath, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(icon => icon.Key, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (items.Count == 0)
             {
@@ -123,12 +124,12 @@ public sealed class AutoOrganizeService : IAutoOrganizeService
 
             foreach (var icon in category.Items)
             {
-                if (string.IsNullOrWhiteSpace(icon.FilePath))
+                if (string.IsNullOrWhiteSpace(icon.Key))
                 {
                     continue;
                 }
 
-                await _itemService.AssignToGroupAsync(icon.FilePath, icon.DisplayName, group.Id, cancellationToken);
+                await _itemService.AssignToGroupAsync(icon.Key, icon.DisplayName, group.Id, cancellationToken);
             }
         }
 

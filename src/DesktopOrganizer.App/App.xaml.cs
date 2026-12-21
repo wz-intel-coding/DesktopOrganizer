@@ -47,6 +47,8 @@ public partial class App : Application
     private WidgetManager? _widgetManager;
     private WpfDesktopGroupPanelHost? _groupPanelHost;
     private ShellDesktopIconHost? _desktopIconHost;
+    private IAutoStartService? _autoStartService;
+    private bool _launchSilently;
     private bool _isExiting;
     private bool _isShuttingDown;
     private bool _isHandlingFatalException;
@@ -54,6 +56,8 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        _launchSilently = e.Args.Any(arg =>
+            string.Equals(arg, RegistryAutoStartService.AutoStartArgument, StringComparison.OrdinalIgnoreCase));
         RegisterGlobalExceptionHandlers();
         try
         {
@@ -217,6 +221,7 @@ public partial class App : Application
             monitorService,
             _logger);
 
+        _autoStartService = new RegistryAutoStartService(logger: _logger);
         _trayService = new ShellTrayService(_logger);
         _trayService.Initialize();
         _trayService.SetLayoutLocked(preferences.LayoutLocked);
@@ -244,13 +249,24 @@ public partial class App : Application
             _desktopOrganizeViewModel,
             _widgetsViewModel,
             _appearanceViewModel,
-            new GeneralSettingsViewModel(() => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击通用设置中的退出软件")));
+            new GeneralSettingsViewModel(
+                _autoStartService,
+                _settingsService,
+                () => _ = ExitApplicationAsync(exitCode: 0, reason: "用户点击通用设置中的退出软件"),
+                _logger));
         _mainWindow = new MainWindow { DataContext = _mainViewModel };
         ApplyWindowPlacement(_mainWindow, _configurationService.Current.MainWindow);
         _mainWindow.Closing += OnMainWindowClosing;
         MainWindow = _mainWindow;
-        _mainWindow.Show();
-        _logger.Info("主管理窗口已显示，进入后台常驻");
+        if (_launchSilently)
+        {
+            _logger.Info("以开机启动模式运行：主管理窗口保持隐藏，驻留系统托盘");
+        }
+        else
+        {
+            _mainWindow.Show();
+            _logger.Info("主管理窗口已显示，进入后台常驻");
+        }
 
         try
         {

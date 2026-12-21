@@ -47,6 +47,8 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
 
     public event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanged;
 
+    public event EventHandler<DesktopGroupBoundsChangedEventArgs>? BoundsChanging;
+
     public WpfDesktopGroupPanelHost(IMonitorService monitorService, IAppLogger? logger = null)
     {
         _monitorService = monitorService ?? throw new ArgumentNullException(nameof(monitorService));
@@ -544,6 +546,58 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         {
             ApplyRegion(hwnd, width, height, scale, collapsed: false);
         }
+
+        // 实时预览：节流触发（约 30ms / 次），让组内图标在拖动 / 缩放过程中跟随面板移动
+        var now = DateTime.UtcNow;
+        if ((now - drag.LastLiveBoundsUtc).TotalMilliseconds >= 30 &&
+            TryComputeRelativeBounds(entry, out var liveMonitorId, out var liveBounds))
+        {
+            drag.LastLiveBoundsUtc = now;
+            BoundsChanging?.Invoke(
+                this,
+                new DesktopGroupBoundsChangedEventArgs(entry.Descriptor.GroupId, liveMonitorId, liveBounds));
+        }
+    }
+
+    /// <summary>按面板窗口当前屏幕位置计算所属显示器与相对该显示器的最终边界（含工作区钳制）。</summary>
+    private bool TryComputeRelativeBounds(PanelEntry entry, out string monitorId, out PixelRect bounds)
+    {
+        monitorId = string.Empty;
+        bounds = default;
+        if (_defView == IntPtr.Zero || !DesktopNativeMethods.GetWindowRect(_defView, out var defViewRect))
+        {
+            return false;
+        }
+
+        var monitors = _monitorService.GetMonitors();
+        if (monitors.Count == 0)
+        {
+            return false;
+        }
+
+        var descriptor = entry.Descriptor;
+        int virtualLeft = defViewRect.Left + entry.WindowX;
+        int virtualTop = defViewRect.Top + entry.WindowY;
+        var center = new PixelPoint(virtualLeft + entry.WindowWidth / 2, virtualTop + entry.WindowHeight / 2);
+        var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, center) ?? monitors[0];
+
+        var workLeft = monitor.WorkArea.X - monitor.Bounds.X;
+        var workTop = monitor.WorkArea.Y - monitor.Bounds.Y;
+        var workRight = workLeft + monitor.WorkArea.Width;
+        var workBottom = workTop + monitor.WorkArea.Height;
+
+        int width = descriptor.IsCollapsed ? descriptor.Width : entry.WindowWidth;
+        int height = descriptor.IsCollapsed ? descriptor.Height : entry.WindowHeight;
+        int relativeLeft = virtualLeft - monitor.Bounds.X;
+        int relativeTop = virtualTop - monitor.Bounds.Y;
+        int maxLeft = Math.Max(workLeft, workRight - entry.WindowWidth);
+        int maxTop = Math.Max(workTop, workBottom - entry.WindowHeight);
+        int clampedLeft = Math.Clamp(relativeLeft, workLeft, maxLeft);
+        int clampedTop = Math.Clamp(relativeTop, workTop, maxTop);
+
+        monitorId = monitor.MonitorId;
+        bounds = new PixelRect(clampedLeft, clampedTop, width, height);
+        return true;
     }
 
     private void EndDrag(PanelEntry entry)
@@ -566,40 +620,12 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
             return;
         }
 
-        if (_defView == IntPtr.Zero || !DesktopNativeMethods.GetWindowRect(_defView, out var defViewRect))
+        if (!TryComputeRelativeBounds(entry, out var monitorId, out var bounds))
         {
             return;
         }
 
-        var descriptor = entry.Descriptor;
-        var monitors = _monitorService.GetMonitors();
-        if (monitors.Count == 0)
-        {
-            return;
-        }
-
-        int virtualLeft = defViewRect.Left + entry.WindowX;
-        int virtualTop = defViewRect.Top + entry.WindowY;
-        var center = new PixelPoint(virtualLeft + entry.WindowWidth / 2, virtualTop + entry.WindowHeight / 2);
-        var monitor = DesktopCoordinateConverter.FindMonitorForVirtualPoint(monitors, center) ?? monitors[0];
-
-        var workLeft = monitor.WorkArea.X - monitor.Bounds.X;
-        var workTop = monitor.WorkArea.Y - monitor.Bounds.Y;
-        var workRight = workLeft + monitor.WorkArea.Width;
-        var workBottom = workTop + monitor.WorkArea.Height;
-
-        int width = descriptor.IsCollapsed ? descriptor.Width : entry.WindowWidth;
-        int height = descriptor.IsCollapsed ? descriptor.Height : entry.WindowHeight;
-        int relativeLeft = virtualLeft - monitor.Bounds.X;
-        int relativeTop = virtualTop - monitor.Bounds.Y;
-        int maxLeft = Math.Max(workLeft, workRight - entry.WindowWidth);
-        int maxTop = Math.Max(workTop, workBottom - entry.WindowHeight);
-        int clampedLeft = Math.Clamp(relativeLeft, workLeft, maxLeft);
-        int clampedTop = Math.Clamp(relativeTop, workTop, maxTop);
-
-        var bounds = new PixelRect(clampedLeft, clampedTop, width, height);
-        var groupId = descriptor.GroupId;
-        var monitorId = monitor.MonitorId;
+        var groupId = entry.Descriptor.GroupId;
         _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
         {
             if (!_disposed)
@@ -823,6 +849,8 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
         public int StartHeight { get; init; }
 
         public double DpiScale { get; init; }
+
+        public DateTime LastLiveBoundsUtc { get; set; } = DateTime.MinValue;
     }
 
     private sealed class PanelEntry

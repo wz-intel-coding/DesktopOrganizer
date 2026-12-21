@@ -5,6 +5,7 @@ namespace DesktopOrganizer.Desktop.ShellIntegration;
 internal sealed record ShellDesktopItem(
     int Index,
     string? FilePath,
+    string ItemKey,
     string DisplayName,
     bool IsFolder,
     POINT Position,
@@ -14,6 +15,9 @@ internal sealed record ShellDesktopItem(
 /// <summary>桌面壳层窗口定位与一次 COM 会话（枚举 / 移动图标），实现只读 + 挂载自身窗口，不反向写壳层。</summary>
 internal sealed class DesktopShellSession : IDisposable
 {
+    /// <summary>系统虚拟图标（无文件系统路径）的 Key 前缀，后接 PIDL 字节的十六进制字符串。</summary>
+    internal const string VirtualKeyPrefix = "shell:";
+
     private readonly List<object> _comObjects = new();
     private readonly Dictionary<string, CachedIconMetadata> _metadataCache = new(StringComparer.Ordinal);
     private POINT? _cachedSpacing;
@@ -147,6 +151,7 @@ internal sealed class DesktopShellSession : IDisposable
                 items.Add(new ShellDesktopItem(
                     i,
                     metadata.FilePath,
+                    string.IsNullOrWhiteSpace(metadata.FilePath) ? VirtualKeyPrefix + key : metadata.FilePath!,
                     metadata.DisplayName,
                     metadata.IsFolder,
                     position,
@@ -170,9 +175,10 @@ internal sealed class DesktopShellSession : IDisposable
         return items;
     }
 
-    public int MoveItemByFilePath(string filePath, POINT targetViewPoint)
+    /// <summary>按图标 Key（文件路径或 shell:&lt;PIDL 十六进制&gt;）移动图标位置。</summary>
+    public int MoveItemByKey(string itemKey, POINT targetViewPoint)
     {
-        if (string.IsNullOrWhiteSpace(filePath))
+        if (string.IsNullOrWhiteSpace(itemKey))
         {
             return unchecked((int)0x80070057);
         }
@@ -183,42 +189,73 @@ internal sealed class DesktopShellSession : IDisposable
             return hr;
         }
 
+        var isVirtualKey = itemKey.StartsWith(VirtualKeyPrefix, StringComparison.OrdinalIgnoreCase);
         for (int i = 0; i < count; i++)
         {
-            Guid itemIid = ShellGuids.IID_IShellItem;
-            hr = FolderView.GetItem(i, ref itemIid, out object? itemObject);
-            string? path = null;
-            if (hr == 0 && itemObject is IShellItem item)
+            if (isVirtualKey)
             {
-                item.GetDisplayName(ShellConstants.SIGDN_FILESYSPATH, out path);
-            }
+                // 虚拟图标（回收站 / 此电脑等）没有文件系统路径：直接按 PIDL 字节匹配，复用同一 PIDL 移动
+                if (FolderView.Item(i, out IntPtr pidl) != 0)
+                {
+                    continue;
+                }
 
-            if (itemObject is not null && Marshal.IsComObject(itemObject))
-            {
-                Marshal.FinalReleaseComObject(itemObject);
-            }
+                try
+                {
+                    var key = VirtualKeyPrefix + ComputeItemKey(pidl);
+                    if (!string.Equals(key, itemKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
 
-            if (!string.Equals(path, filePath, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
+                    return FolderView.SelectAndPositionItems(
+                        1,
+                        new[] { pidl },
+                        new[] { targetViewPoint },
+                        ShellConstants.SVSI_POSITIONITEM | ShellConstants.SVSI_NOTAKEFOCUS);
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(pidl);
+                }
             }
+            else
+            {
+                Guid itemIid = ShellGuids.IID_IShellItem;
+                hr = FolderView.GetItem(i, ref itemIid, out object? itemObject);
+                string? path = null;
+                if (hr == 0 && itemObject is IShellItem item)
+                {
+                    item.GetDisplayName(ShellConstants.SIGDN_FILESYSPATH, out path);
+                }
 
-            if (FolderView.Item(i, out IntPtr pidl) != 0)
-            {
-                return unchecked((int)0x80004005);
-            }
+                if (itemObject is not null && Marshal.IsComObject(itemObject))
+                {
+                    Marshal.FinalReleaseComObject(itemObject);
+                }
 
-            try
-            {
-                return FolderView.SelectAndPositionItems(
-                    1,
-                    new[] { pidl },
-                    new[] { targetViewPoint },
-                    ShellConstants.SVSI_POSITIONITEM | ShellConstants.SVSI_NOTAKEFOCUS);
-            }
-            finally
-            {
-                Marshal.FreeCoTaskMem(pidl);
+                if (!string.Equals(path, itemKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (FolderView.Item(i, out IntPtr pidl) != 0)
+                {
+                    return unchecked((int)0x80004005);
+                }
+
+                try
+                {
+                    return FolderView.SelectAndPositionItems(
+                        1,
+                        new[] { pidl },
+                        new[] { targetViewPoint },
+                        ShellConstants.SVSI_POSITIONITEM | ShellConstants.SVSI_NOTAKEFOCUS);
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(pidl);
+                }
             }
         }
 
