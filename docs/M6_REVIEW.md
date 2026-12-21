@@ -5,7 +5,7 @@
 > 评审对象：`main` 分支，标签 `v1.1.0`（提交 `280689a`）
 > 日期：2026-12-21
 > 结论：**M6.1 / M6.2 达标，v1.1.0 已发布；发现 3 个中等问题、1 个轻微问题、2 个观察项；M6.3 存在一个需先解决的前置障碍**
-> **修复状态（2026-12-21 更新）**：M6-1 ~ M6-4 已在分支 `fix/m6-review-defects` 修复，全量测试 150 项通过（`Core.Tests` 59 + `Desktop.Tests` 52 + `Wallpapers.Tests` 27 + `Widgets.Tests` 12），构建 0 错误 0 警告。**第 3 节的「问题描述」保留评审时的原始状态**，逐项修复方式见第 6 节「修复状态」列。观察项 4.1–4.2 按评审建议保留记录，不在本次修复范围；第 5 节 M6.3 前置障碍（`WS_EX_NOACTIVATE`）待 M6.3 开工前决策。
+> **修复状态（2026-12-21 更新）**：M6-1 ~ M6-4 已在分支 `fix/m6-review-defects` 修复，全量测试 150 项通过（`Core.Tests` 59 + `Desktop.Tests` 52 + `Wallpapers.Tests` 27 + `Widgets.Tests` 12），构建 0 错误 0 警告。修复已合并 `main`，打附注标签 `v1.1.1` 并创建 GitHub Release（附 `DesktopOrganizer-Setup-1.1.1.exe`）。**第 3 节的「问题描述」保留评审时的原始状态**，逐项修复方式见第 6 节「修复状态」列。观察项 4.1–4.2 按评审建议保留记录，不在本次修复范围；第 5 节 M6.3 前置障碍（`WS_EX_NOACTIVATE`）待 M6.3 开工前决策。
 
 ---
 
@@ -319,11 +319,11 @@ NativeMethods.SetWindowLongPtrW(hwnd, GwlExStyle, new IntPtr(exStyle));
 | `dotnet build DesktopOrganizer.slnx` | 0 错误、0 警告 |
 | `dotnet test DesktopOrganizer.slnx` | `Core.Tests` 59 + `Desktop.Tests` 52 + `Wallpapers.Tests` 27 + `Widgets.Tests` 12 = **150 项全部通过**（较修复前 148 项新增 2 项） |
 | 兼容性 | 仅内部实现与界面说明调整，无数据库 / 状态文件格式变化，向后兼容 v1.1.0 用户数据 |
-| 工作区 | 已推送 `origin/fix/m6-review-defects` |
+| 工作区 | 已推送 `origin/fix/m6-review-defects`，已合并 `main` 并打附注标签 `v1.1.1` |
 
 ### 6.2 合并建议
 
-**可以合并 `main`。** 四项修复逐项对照本报告，无遗漏、无过度改动；观察项 4.1–4.2 与 M6.3 前置障碍按建议保留记录。合并后建议打 `v1.1.1` 标签。
+**已合并 `main`。** 四项修复逐项对照本报告，无遗漏、无过度改动；观察项 4.1–4.2 与 M6.3 前置障碍按建议保留记录。已打 `v1.1.1` 标签并创建 GitHub Release（`DesktopOrganizer-Setup-1.1.1.exe`）。
 
 ---
 
@@ -368,4 +368,4 @@ powershell -File installer\publish.ps1
 ISCC.exe installer\DesktopOrganizer.iss
 ```
 
-分支约定见 [README.md](../README.md#开发与-git-协作规范)：修复建议在 `fix/m6-review-defects` 分支，验收后合并 `main` 并打 `v1.1.1` 标签。
+分支约定见 [README.md](../README.md#开发与-git-协作规范)：本次修复在 `fix/m6-review-defects` 分支完成，已合并 `main` 并打 `v1.1.1` 标签。

@@ -1,10 +1,10 @@
-﻿; Desktop Organizer V1.1.0 Inno Setup 安装脚本（按用户安装，无需管理员权限）
+﻿; Desktop Organizer V1.1.1 Inno Setup 安装脚本（按用户安装，无需管理员权限）
 ; 使用步骤：
 ;   1. 运行 installer\publish.ps1 生成 win-x64 自包含发布目录
-;   2. 使用 Inno Setup 6 编译本脚本（ISCC.exe installer\DesktopOrganizer.iss），输出至 dist\DesktopOrganizer-Setup-1.1.0.exe
+;   2. 使用 Inno Setup 6 编译本脚本（ISCC.exe installer\DesktopOrganizer.iss），输出至 dist\DesktopOrganizer-Setup-1.1.1.exe
 
 #define MyAppName "Desktop Organizer"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "wz-intel-coding"
 #define MyAppExeName "DesktopOrganizer.exe"
 #define MyPublishDir "..\src\DesktopOrganizer.App\bin\Release\net10.0-windows\win-x64\publish"
@@ -21,7 +21,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=DesktopOrganizer-Setup-1.1.0
+OutputBaseFilename=DesktopOrganizer-Setup-1.1.1
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

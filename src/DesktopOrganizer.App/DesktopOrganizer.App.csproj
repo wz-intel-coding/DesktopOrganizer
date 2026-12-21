@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>DesktopOrganizer.App</RootNamespace>
     <AssemblyName>DesktopOrganizer</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Product>Desktop Organizer</Product>
     <AssemblyTitle>Desktop Organizer</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
