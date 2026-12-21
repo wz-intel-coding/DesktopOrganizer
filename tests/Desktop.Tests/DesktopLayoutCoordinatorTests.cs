@@ -335,6 +335,66 @@ public sealed class DesktopLayoutCoordinatorTests
     }
 
     [Fact]
+    public async Task RefreshGroupsAfterExternalChange_AutoGrowsPanel_ToFitAllIcons()
+    {
+        using var harness = new CoordinatorHarness();
+        // 480×300 面板内容区只能排下 3×1=3 个图标；6 个应用图标需要自动扩展面板才能全部落入分组框
+        var group = harness.AddGroup("g1", "应用程序", 1250, 620, 480, 300, collapsed: false, sortOrder: 0);
+        for (int i = 0; i < 6; i++)
+        {
+            var path = $@"C:\D\app{i}.lnk";
+            harness.AddIcon(path, 35 + i * 115, 2);
+            await harness.ItemService.AssignToGroupAsync(path, $"app{i}.lnk", group.Id);
+        }
+
+        await harness.Coordinator.RefreshGroupsAfterExternalChangeAsync(new[] { group.Id });
+
+        var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(saved);
+        Assert.Equal(1250, saved.X);
+        Assert.Equal(620, saved.Y);
+        Assert.Equal(480, saved.Width);
+        Assert.True(saved.Height > 300);
+        Assert.Equal(saved.Height, harness.PanelHost.Panels[group.Id].Height);
+
+        // 6 个图标全部排入扩展后的 3 列 × 2 行内容区
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition(@"C:\D\app0.lnk"));
+        Assert.Equal((1530, 704), harness.IconHost.GetPosition(@"C:\D\app2.lnk"));
+        Assert.Equal((1300, 821), harness.IconHost.GetPosition(@"C:\D\app3.lnk"));
+        Assert.Equal((1530, 821), harness.IconHost.GetPosition(@"C:\D\app5.lnk"));
+        Assert.DoesNotContain(harness.Logger.Messages, message => message.Contains("内容区可用网格不足"));
+    }
+
+    [Fact]
+    public async Task PanelBoundsChanged_UserShrink_DoesNotAutoGrowBack()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "应用程序", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        for (int i = 0; i < 6; i++)
+        {
+            var path = $@"C:\D\app{i}.lnk";
+            harness.AddIcon(path, 35 + i * 115, 2);
+            await harness.ItemService.AssignToGroupAsync(path, $"app{i}.lnk", group.Id);
+        }
+
+        await harness.Coordinator.InitializeAsync();
+
+        // 用户手动把面板缩小时尊重用户尺寸，不自动弹回
+        harness.PanelHost.RaiseBoundsChanged(group.Id, MonitorId, new PixelRect(1250, 620, 480, 300));
+        await WaitUntilAsync(async () =>
+        {
+            var saved = await harness.GroupRepository.GetByIdAsync(group.Id);
+            return saved is not null && saved.Width == 480 && saved.Height == 300;
+        });
+        await Task.Delay(50);
+
+        var after = await harness.GroupRepository.GetByIdAsync(group.Id);
+        Assert.NotNull(after);
+        Assert.Equal((480, 300), (after.Width, after.Height));
+        Assert.Equal((480, 300), (harness.PanelHost.Panels[group.Id].Width, harness.PanelHost.Panels[group.Id].Height));
+    }
+
+    [Fact]
     public async Task MonitorsChanged_MigratesGroupToPrimary_AndRestoresWhenMonitorReturns()
     {
         using var harness = new CoordinatorHarness();

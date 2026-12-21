@@ -117,7 +117,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             {
                 foreach (var group in groups.Where(group => !group.IsCollapsed))
                 {
-                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken, allowAutoGrow: true);
                 }
             }
 
@@ -150,7 +150,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             var icons = await _iconHost.GetIconsAsync(cancellationToken);
             if (!group.IsCollapsed)
             {
-                await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken, allowAutoGrow: true);
             }
         }
         finally
@@ -286,7 +286,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 {
                     // D-9：展开时按归属与 SortOrder 将仍在组内的图标移回分组内容区
                     var icons = await _iconHost.GetIconsAsync(cancellationToken);
-                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken, allowAutoGrow: true);
                 }
             }
         }
@@ -339,7 +339,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 var icons = await _iconHost.GetIconsAsync(cancellationToken);
                 foreach (var group in groups.Where(item => !item.IsCollapsed))
                 {
-                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                    await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken, allowAutoGrow: true);
                 }
 
                 _logger?.Info("已显示全部分组并按归属排布图标");
@@ -423,7 +423,7 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                     if (!group.IsCollapsed)
                     {
                         var icons = await _iconHost.GetIconsAsync(cancellationToken);
-                        await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken);
+                        await ArrangeGroupIconsCoreAsync(group, icons, cancellationToken, allowAutoGrow: true);
                     }
                 }
             }
@@ -740,7 +740,8 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             return;
         }
 
-        if (existing is null || !string.Equals(existing.GroupId, targetGroup.Id, StringComparison.Ordinal))
+        var isNewAssignment = existing is null || !string.Equals(existing.GroupId, targetGroup.Id, StringComparison.Ordinal);
+        if (isNewAssignment)
         {
             await _itemService.AssignToGroupAsync(filePath, icon.DisplayName, targetGroup.Id);
             _logger?.Info($"图标归入分组 {targetGroup.Name}：{icon.DisplayName}");
@@ -755,13 +756,14 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                 return (item.FilePath, X: groupIcon?.X ?? int.MaxValue, Y: groupIcon?.Y ?? int.MaxValue);
             }));
         await _itemService.ReorderGroupAsync(targetGroup.Id, orderedPaths);
-        await ArrangeGroupIconsCoreAsync(targetGroup, icons);
+        await ArrangeGroupIconsCoreAsync(targetGroup, icons, allowAutoGrow: isNewAssignment);
     }
 
     private async Task ArrangeGroupIconsCoreAsync(
         DesktopGroup group,
         IReadOnlyList<DesktopIconInfo> icons,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowAutoGrow = false)
     {
         if (!_groupsVisible || group.IsCollapsed)
         {
@@ -780,9 +782,10 @@ public sealed class DesktopLayoutCoordinator : IDisposable
             return;
         }
 
-        var monitor = _monitorService.GetMonitors().FirstOrDefault(item =>
+        var monitors = _monitorService.GetMonitors();
+        var monitor = monitors.FirstOrDefault(item =>
                           string.Equals(item.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
-                      ?? _monitorService.GetMonitors().FirstOrDefault();
+                      ?? monitors.FirstOrDefault();
         var dpiScale = monitor?.DpiScale ?? 1.0;
         if (dpiScale <= 0)
         {
@@ -794,10 +797,6 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var cellHeight = referenceIcon?.Height > 0 ? referenceIcon.Height : 117;
         var titleHeight = (int)Math.Round(GroupGridMetrics.TitleBarHeight * dpiScale);
         var padding = (int)Math.Round(GroupGridMetrics.ContentPadding * dpiScale);
-        var contentLeft = group.X + padding;
-        var contentTop = group.Y + titleHeight + padding;
-        var contentRight = group.X + group.Width - padding;
-        var contentBottom = group.Y + group.Height - padding;
 
         // 以桌面上现有图标的原生网格位置作为晶格基准（任意图标位置均与原生网格对齐）
         var monitorIcons = icons
@@ -806,41 +805,70 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         var latticeOriginX = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.X) : 0;
         var latticeOriginY = monitorIcons.Count > 0 ? monitorIcons.Min(icon => icon.Y) : 0;
 
-        var startColumn = (int)Math.Ceiling((contentLeft - latticeOriginX) / (double)cellWidth);
-        var startRow = (int)Math.Ceiling((contentTop - latticeOriginY) / (double)cellHeight);
-        var baseX = latticeOriginX + startColumn * cellWidth;
-        var baseY = latticeOriginY + startRow * cellHeight;
-        var columns = Math.Max(1, (contentRight - baseX + 1) / cellWidth);
-        var rows = Math.Max(1, (contentBottom - baseY + 1) / cellHeight);
-
         var groupPaths = orderedItems.Select(item => item.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var occupied = new HashSet<(string MonitorId, int X, int Y)>();
+        var occupied = new HashSet<(int X, int Y)>();
         foreach (var icon in icons)
         {
             // 含系统虚拟图标（此电脑 / 回收站 / 控制面板等，FilePath 为 null）：它们同样占用桌面网格槽位
             var isGroupOwned = !string.IsNullOrWhiteSpace(icon.FilePath) && groupPaths.Contains(icon.FilePath);
             if (!isGroupOwned && string.Equals(icon.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
             {
-                occupied.Add((icon.MonitorId, icon.X, icon.Y));
+                occupied.Add((icon.X, icon.Y));
             }
         }
 
-        var freeSlots = new List<PixelPoint>();
-        for (int row = 0; row < rows; row++)
+        var freeSlots = ComputeFreeSlots(
+            group,
+            titleHeight,
+            padding,
+            latticeOriginX,
+            latticeOriginY,
+            cellWidth,
+            cellHeight,
+            occupied);
+
+        if (freeSlots.Count < orderedItems.Count && allowAutoGrow && monitor is not null)
         {
-            for (int column = 0; column < columns; column++)
+            // 内容区槽位不足以容纳全部组内图标（如高 DPI 下图标单元格较大、默认面板尺寸只能排下部分图标）：
+            // 自动扩展面板并在必要时平移，保证所有图标都落入分组框内，同时不与其他分组重叠、不越出工作区。
+            var otherGroups = (await _groupService.GetGroupsAsync(cancellationToken))
+                .Where(other => !string.Equals(other.Id, group.Id, StringComparison.Ordinal) &&
+                                string.Equals(other.MonitorId, group.MonitorId, StringComparison.OrdinalIgnoreCase))
+                .Select(other => new PixelRect(other.X, other.Y, other.Width, other.Height))
+                .ToList();
+            var currentBounds = new PixelRect(group.X, group.Y, group.Width, group.Height);
+            var expanded = GroupAutoFitLayout.FindBounds(
+                monitor,
+                currentBounds,
+                otherGroups,
+                latticeOriginX,
+                latticeOriginY,
+                cellWidth,
+                cellHeight,
+                occupied,
+                orderedItems.Count);
+            if (expanded is PixelRect newBounds && newBounds != currentBounds)
             {
-                var x = baseX + column * cellWidth;
-                var y = baseY + row * cellHeight;
-                if (x + cellWidth > contentRight + cellWidth / 2 || y + cellHeight > contentBottom + cellHeight / 2)
+                await _groupService.UpdatePlacementAsync(group.Id, group.MonitorId, newBounds, cancellationToken);
+                group = (await _groupService.GetGroupsAsync(cancellationToken))
+                            .FirstOrDefault(item => string.Equals(item.Id, group.Id, StringComparison.Ordinal))
+                        ?? group;
+                if (_groupsVisible)
                 {
-                    continue;
+                    await _panelHost.UpdatePanelAsync(ToPanelDescriptor(group), cancellationToken);
                 }
 
-                if (!occupied.Contains((group.MonitorId, x, y)))
-                {
-                    freeSlots.Add(new PixelPoint(x, y));
-                }
+                _logger?.Info(
+                    $"分组 {group.Name} 内容区不足，已自动扩展为 ({group.X},{group.Y}) {group.Width}×{group.Height} 以容纳 {orderedItems.Count} 个图标");
+                freeSlots = ComputeFreeSlots(
+                    group,
+                    titleHeight,
+                    padding,
+                    latticeOriginX,
+                    latticeOriginY,
+                    cellWidth,
+                    cellHeight,
+                    occupied);
             }
         }
 
@@ -854,6 +882,49 @@ public sealed class DesktopLayoutCoordinator : IDisposable
         {
             await _iconHost.SetIconPositionAsync(orderedItems[index].FilePath, group.MonitorId, freeSlots[index], cancellationToken);
         }
+    }
+
+    private static List<PixelPoint> ComputeFreeSlots(
+        DesktopGroup group,
+        int titleHeight,
+        int padding,
+        int latticeOriginX,
+        int latticeOriginY,
+        int cellWidth,
+        int cellHeight,
+        IReadOnlySet<(int X, int Y)> occupied)
+    {
+        var contentLeft = group.X + padding;
+        var contentTop = group.Y + titleHeight + padding;
+        var contentRight = group.X + group.Width - padding;
+        var contentBottom = group.Y + group.Height - padding;
+        var startColumn = (int)Math.Ceiling((contentLeft - latticeOriginX) / (double)cellWidth);
+        var startRow = (int)Math.Ceiling((contentTop - latticeOriginY) / (double)cellHeight);
+        var baseX = latticeOriginX + startColumn * cellWidth;
+        var baseY = latticeOriginY + startRow * cellHeight;
+        var columns = Math.Max(1, (contentRight - baseX + 1) / cellWidth);
+        var rows = Math.Max(1, (contentBottom - baseY + 1) / cellHeight);
+
+        var freeSlots = new List<PixelPoint>();
+        for (int row = 0; row < rows; row++)
+        {
+            for (int column = 0; column < columns; column++)
+            {
+                var x = baseX + column * cellWidth;
+                var y = baseY + row * cellHeight;
+                if (x + cellWidth > contentRight + cellWidth / 2 || y + cellHeight > contentBottom + cellHeight / 2)
+                {
+                    continue;
+                }
+
+                if (!occupied.Contains((x, y)))
+                {
+                    freeSlots.Add(new PixelPoint(x, y));
+                }
+            }
+        }
+
+        return freeSlots;
     }
 
     /// <summary>
