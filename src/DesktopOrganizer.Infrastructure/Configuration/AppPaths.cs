@@ -15,6 +15,14 @@ public sealed class AppPaths
 
     public string SessionLockPath => Path.Combine(CacheDirectory, "session.lock");
 
+    public string WallpapersDirectory => Path.Combine(RootDirectory, "wallpapers");
+
+    public string DdwWallpapersDirectory => Path.Combine(WallpapersDirectory, "ddw");
+
+    public string WallpaperCacheDirectory => Path.Combine(CacheDirectory, "wallpapers");
+
+    public string WallpaperStatePath => Path.Combine(WallpapersDirectory, "state.json");
+
     public AppPaths(string rootDirectory)
     {
         if (string.IsNullOrWhiteSpace(rootDirectory))
@@ -31,11 +39,14 @@ public sealed class AppPaths
         return new AppPaths(Path.Combine(appData, "DesktopOrganizer"));
     }
 
-    /// <summary>创建数据根目录、日志目录与缓存目录。</summary>
+    /// <summary>创建数据根目录、日志目录、缓存目录与壁纸目录。</summary>
     public void EnsureDirectories()
     {
         Directory.CreateDirectory(RootDirectory);
         Directory.CreateDirectory(LogsDirectory);
         Directory.CreateDirectory(CacheDirectory);
+        Directory.CreateDirectory(WallpapersDirectory);
+        Directory.CreateDirectory(DdwWallpapersDirectory);
+        Directory.CreateDirectory(WallpaperCacheDirectory);
     }
 }

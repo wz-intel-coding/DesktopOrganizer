@@ -153,7 +153,7 @@ DesktopOrganizer/
 └── installer/
 ```
 
-> 当前状态：M1 已完成（`m1-base-framework`）；M2 已按方案 A′（D-11）完成（`m2-desktop-integration`）；M3 桌面管理功能已完成并合并 `main`、打标签 `m3-desktop-management`（M3.1 默认 4 分组与管理页、M3.2 拖动 / 缩放 / 锁定、M3.3 折叠释放与组内排序、M3.4 主题与分组颜色、M3.5 隐藏 / 显示全部分组、M3.6 自动分类与预览、M3.7 `ShellFileService`、M3.8 管理页面完善；`Core.Tests` 57 + `Desktop.Tests` 34 = 91 项测试通过（含 M3 评审缺陷修复）；构建 0 错误 0 警告；多显示器 / Windows 10 真机验证留待 M5 兼容性测试阶段）。M3 评审缺陷（M3-1 ~ M3-3）已修复并合并 `main`；M4 小组件功能已完成真机验收、合并 `main` 并打标签 `m4-widgets`（WidgetHost、数字时钟、模拟时钟、桌面日历、WidgetManager、小组件管理页、托盘显隐与全局布局锁定；`Widgets.Tests` 12 + `Core.Tests` 57 + `Desktop.Tests` 34 = **103 项测试通过**，构建 0 错误 0 警告）。M5 开发完成待发布（`feature/m5-release`）：M5.1 开机启动、M5.2 显示器变化适配、M5.3 异常退出恢复、M5.4 低资源基线优化、M5.5 兼容性记录、M5.6 安装包（Inno Setup 7.1.1 编译出 `dist/DesktopOrganizer-Setup-1.0.0.exe`，已完成本机单屏静默安装 / 启动 / 基础功能 / 运行中卸载实测）均已完成；`Desktop.Tests` 增至 52，累计 **123 项测试通过**（含 M5 评审缺陷 M5-1~M5-4 修复及 4 项新增测试），版本号 1.0.0。Win10 x64 虚拟机（125% 缩放）安装 / 启动 / 开机启动 / 卸载及自动整理面板扩展修复复测通过；回收站虚拟图标参与整理 / 随分组移动、拖动分组框图标实时跟随已实现。Win11 主机外接显示器（主屏 2560×1600@150% + 外接屏 1920×1080@100%）实测通过：双屏启动、跨屏拖动实时跟随、副屏 100% 网格排布与组内排序、副屏断开迁移与恢复、副屏分辨率 1920×1080→1280×720 钳制；期间修复 4 个多屏缺陷（副屏单元格间距按 DPI 换算、系统搬移图标防误删归属、迁移落点避开已有图标、目标屏无图标时按 DPI 换算并校正）。**v1.0.0 已发布（2026-12-21）**：`feature/m5-release` 已合并 `main`，打附注标签 `v1.0.0` 并创建 GitHub Release，附安装包 `DesktopOrganizer-Setup-1.0.0.exe` 与更新说明；切换主显示器、动态缩放比例、锁屏唤醒、UAC 等作为已知未验证环境项记录，留待后续版本补测。M5 评审缺陷（M5-1~M5-4）已修复并通过全部 123 项测试，已合并 `main` 并打附注标签 `v1.0.1`（2026-12-21，版本号升至 1.0.1；GitHub Release 尚未创建）。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) 各里程碑实现记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
+> 当前状态：M1 已完成（`m1-base-framework`）；M2 已按方案 A′（D-11）完成（`m2-desktop-integration`）；M3 桌面管理功能已完成并合并 `main`、打标签 `m3-desktop-management`（M3.1 默认 4 分组与管理页、M3.2 拖动 / 缩放 / 锁定、M3.3 折叠释放与组内排序、M3.4 主题与分组颜色、M3.5 隐藏 / 显示全部分组、M3.6 自动分类与预览、M3.7 `ShellFileService`、M3.8 管理页面完善；`Core.Tests` 57 + `Desktop.Tests` 34 = 91 项测试通过（含 M3 评审缺陷修复）；构建 0 错误 0 警告；多显示器 / Windows 10 真机验证留待 M5 兼容性测试阶段）。M3 评审缺陷（M3-1 ~ M3-3）已修复并合并 `main`；M4 小组件功能已完成真机验收、合并 `main` 并打标签 `m4-widgets`（WidgetHost、数字时钟、模拟时钟、桌面日历、WidgetManager、小组件管理页、托盘显隐与全局布局锁定；`Widgets.Tests` 12 + `Core.Tests` 57 + `Desktop.Tests` 34 = **103 项测试通过**，构建 0 错误 0 警告）。M5 开发完成待发布（`feature/m5-release`）：M5.1 开机启动、M5.2 显示器变化适配、M5.3 异常退出恢复、M5.4 低资源基线优化、M5.5 兼容性记录、M5.6 安装包（Inno Setup 7.1.1 编译出 `dist/DesktopOrganizer-Setup-1.0.0.exe`，已完成本机单屏静默安装 / 启动 / 基础功能 / 运行中卸载实测）均已完成；`Desktop.Tests` 增至 52，累计 **123 项测试通过**（含 M5 评审缺陷 M5-1~M5-4 修复及 4 项新增测试），版本号 1.0.0。Win10 x64 虚拟机（125% 缩放）安装 / 启动 / 开机启动 / 卸载及自动整理面板扩展修复复测通过；回收站虚拟图标参与整理 / 随分组移动、拖动分组框图标实时跟随已实现。Win11 主机外接显示器（主屏 2560×1600@150% + 外接屏 1920×1080@100%）实测通过：双屏启动、跨屏拖动实时跟随、副屏 100% 网格排布与组内排序、副屏断开迁移与恢复、副屏分辨率 1920×1080→1280×720 钳制；期间修复 4 个多屏缺陷（副屏单元格间距按 DPI 换算、系统搬移图标防误删归属、迁移落点避开已有图标、目标屏无图标时按 DPI 换算并校正）。**v1.0.0 已发布（2026-12-21）**：`feature/m5-release` 已合并 `main`，打附注标签 `v1.0.0` 并创建 GitHub Release，附安装包 `DesktopOrganizer-Setup-1.0.0.exe` 与更新说明；切换主显示器、动态缩放比例、锁屏唤醒、UAC 等作为已知未验证环境项记录，留待后续版本补测。M5 评审缺陷（M5-1~M5-4）已修复并通过全部 123 项测试，已合并 `main` 并打附注标签 `v1.0.1`（2026-12-21，版本号升至 1.0.1；GitHub Release 尚未创建）。**M6 壁纸扩展开发中（`feature/m6-wallpapers`，版本号 1.1.0）**：M6.1 DDW 动态壁纸（导入 `.ddw`、按时段自动选图切换、状态持久化与启动恢复、官方 `IDesktopWallpaper` 设置壁纸）与 M6.2 Wallpaper Engine 本地资源管理（扫描 Steam 创意工坊 431960、调用 `wallpaper64.exe -control openWallpaper -file`）已实现并接入主窗口「壁纸」页；新增 `Wallpapers.Tests` 22 项，全量 **145 项测试通过**（Core 59 + Desktop 52 + Wallpapers 22 + Widgets 12），构建 0 错误 0 警告；已用真实 DDW 主题（Big Sur #1、Dynamic 7）与本地 Wallpaper Engine 库 95 个资源实测；M6.3 其他小组件待后续。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) 各里程碑实现记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
 
 ## 本地数据存储
 
@@ -164,7 +164,8 @@ DesktopOrganizer/
 ├── desktop.db        # SQLite 数据库
 ├── config.json       # 运行时配置
 ├── logs/             # 日志
-└── cache/            # 缓存（含会话标记等）
+├── wallpapers/       # 壁纸数据（ddw/ 导入的 DDW 主题库、state.json 当前壁纸状态）
+└── cache/            # 缓存（含会话标记、wallpapers/ 壁纸提取缓存等）
 ```
 
 | 数据表 | 用途 | 关键字段 |
@@ -187,7 +188,7 @@ DesktopOrganizer/
 | 阶段三 | M3 桌面管理功能 | 分组增删改、大小位置、拖拽归类、排序、自动分类、透明度与颜色、一键隐藏显示 | 能够完成日常桌面整理工作 | 已完成（`m3-desktop-management`）；M3.1–M3.9 与评审缺陷修复后自测 91 项测试通过 |
 | 阶段四 | M4 小组件功能 | 数字时钟、模拟时钟、桌面日历、组件管理中心、布局保存恢复 | 时钟和日历可以独立运行，并且可以自由摆放在桌面上 | 已完成（`m4-widgets`）；M4.1–M4.8 真机验收通过，`Widgets.Tests` 12 项通过 |
 | 阶段五 | M5 完善和发布 | 开机启动、多显示器适配、异常恢复、低资源占用、Win10/11 兼容、安装包与卸载 | 可以作为正常的 Windows 桌面软件长期使用 | 已完成并发布 `v1.0.0`（2026-12-21）；安装包已编译并通过本机单屏及 Win10 虚拟机安装 / 启动 / 卸载实测；自动整理面板扩展、虚拟图标（回收站）参与整理 / 随分组移动、拖动分组框图标实时跟随已实现；Win11 主机外接显示器双屏启动、跨屏拖动、副屏不同 DPI 网格、副屏断开迁移与恢复、分辨率钳制均实测通过（修复 4 个多屏缺陷）；M5 评审缺陷 M5-1~M5-4 已修复并合并 `main`、打标签 `v1.0.1`（123 项测试通过）；切换主显示器、动态缩放、锁屏唤醒、UAC 等作为已知未验证环境项记录 |
-| 阶段六 | M6 后续扩展（V1 范围外） | DDW 动态壁纸、Wallpaper Engine 资源管理、其他小组件 | 在不破坏已有功能的情况下扩展新模块 | 后续 |
+| 阶段六 | M6 壁纸扩展（v1.1.0） | DDW 动态壁纸、Wallpaper Engine 资源管理、其他小组件 | 在不破坏已有功能的情况下扩展新模块 | 进行中（`feature/m6-wallpapers`）：M6.1 DDW 动态壁纸、M6.2 Wallpaper Engine 本地资源管理已完成并实测（真实 DDW 主题 + 95 个本地创意工坊资源，全量 145 项测试通过）；M6.3 其他小组件待后续 |
 
 每个里程碑的任务拆分、详细步骤与验收清单见 [实现方案与里程碑计划](docs/IMPLEMENTATION_PLAN.md)。
 

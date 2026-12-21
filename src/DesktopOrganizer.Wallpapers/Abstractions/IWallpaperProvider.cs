@@ -16,6 +16,9 @@ public sealed class WallpaperItem
 
     public string? PreviewPath { get; init; }
 
+    /// <summary>可选说明（DDW 图片署名 / Wallpaper Engine 项目描述等）。</summary>
+    public string? Description { get; init; }
+
     /// <summary>DDW / Scene / Video / Web 等。</summary>
     public string Type { get; init; } = string.Empty;
 

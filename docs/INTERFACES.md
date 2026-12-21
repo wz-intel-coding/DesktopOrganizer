@@ -978,4 +978,20 @@ where columns = max(1, (group.Width - 2 * ContentPadding) / IconCellWidth)
 | `IAppLogger` | `FileLogger` | `Infrastructure/Logging` | M1 |
 | `IDatabaseInitializer` | `SqliteDatabaseInitializer` | `Infrastructure/Database` | M1 |
 | 4 个仓储接口 | `SqliteDesktopGroupRepository` 等 | `Infrastructure/Database` | M1 |
-| `IWallpaperProvider` | `NullWallpaperProvider`（空实现） | `Wallpapers/Abstractions` | M1 占位 |
+| `IWallpaperProvider` | `NullWallpaperProvider`（空实现）；`DdwWallpaperProvider`、`WallpaperEngineProvider`（M6 已实现） | `Wallpapers/Abstractions`、`Wallpapers/Ddw`、`Wallpapers/WallpaperEngine` | M1 占位 / M6 |
+| `IDesktopWallpaperService` | `WindowsDesktopWallpaperService`（M6：`IDesktopWallpaper` COM + `SystemParametersInfo` 回退） | `Wallpapers/Windows` | M6 |
+| 壁纸管理器 | `WallpaperManager`（M6：DDW 状态持久化、启动恢复、定时切换、删除） | `Wallpapers` | M6 |
+
+---
+
+## 8. M6 壁纸模块接口（v1.1.0）
+
+| 组件 | 位置 | 说明 |
+| --- | --- | --- |
+| `WallpaperItem` / `IWallpaperProvider` | `src/DesktopOrganizer.Wallpapers/Abstractions/IWallpaperProvider.cs` | 壁纸资源模型（`Id`、`Name`、`PreviewPath`、`Description`、`Type`、`SourcePath`、`Source`、`IsInstalled`）；提供者扫描 / 应用接口 |
+| `IDesktopWallpaperService` | `src/DesktopOrganizer.Wallpapers/Abstractions/IDesktopWallpaperService.cs` | `SetWallpaper(imagePath, monitorId)` / `GetWallpaper(monitorId)`，`monitorId=null` 表示全部显示器 |
+| `DdwThemeParser` / `DdwTimeSelector` | `src/DesktopOrganizer.Wallpapers/Ddw/` | 解析 `.ddw`（ZIP + JSON + 通配图片）；按本地固定时段选图并计算下次切换时间（日出 06–09、白天 09–17、日落 17–19、夜间 19–06） |
+| `DdwWallpaperProvider` | `src/DesktopOrganizer.Wallpapers/Ddw/DdwWallpaperProvider.cs` | 导入 / 扫描 / 应用（按时间提取图片并设置桌面）/ 删除本地 DDW 主题库 |
+| `WallpaperEngineScanner` / `WallpaperEngineProvider` | `src/DesktopOrganizer.Wallpapers/WallpaperEngine/` | 定位 Steam 库并扫描 `steamapps/workshop/content/431960` 下 `project.json`；应用时调用 `wallpaper64.exe -control openWallpaper -file "<project.json>"` |
+| `WallpaperManager` | `src/DesktopOrganizer.Wallpapers/WallpaperManager.cs` | 聚合两类提供者；状态持久化 `wallpapers/state.json`；DDW 启动恢复与定时切换（`Timer`） |
+| 本地存储 | `%AppData%\DesktopOrganizer\` | `wallpapers/ddw/*.ddw`（导入主题库）、`wallpapers/state.json`（当前激活壁纸）、`cache/wallpapers/ddw/`（预览与当前提取图片） |

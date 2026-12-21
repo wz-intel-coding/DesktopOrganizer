@@ -9,7 +9,7 @@ public partial class MainViewModel : ObservableObject
 
     public object CurrentPage => SelectedItem.Page;
 
-    public string VersionText => $"v{AppInfo.Version} · M5 完善和发布";
+    public string VersionText => $"v{AppInfo.Version} · M6 壁纸扩展";
 
     [ObservableProperty]
     private NavigationItem _selectedItem;
@@ -17,6 +17,7 @@ public partial class MainViewModel : ObservableObject
     public MainViewModel(
         DesktopOrganizeViewModel desktopOrganize,
         WidgetsViewModel widgets,
+        WallpapersViewModel wallpapers,
         AppearanceViewModel appearance,
         GeneralSettingsViewModel generalSettings)
     {
@@ -24,6 +25,7 @@ public partial class MainViewModel : ObservableObject
         [
             new NavigationItem("桌面整理", desktopOrganize),
             new NavigationItem("小组件", widgets),
+            new NavigationItem("壁纸", wallpapers),
             new NavigationItem("外观设置", appearance),
             new NavigationItem("通用设置", generalSettings)
         ];

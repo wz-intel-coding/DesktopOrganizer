@@ -96,7 +96,7 @@ DesktopOrganizer/
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 已完成（`m4-widgets`） |
 | M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 已完成并发布 `v1.0.0`（2026-12-21）：M5.1–M5.7 全部实现；安装包 `DesktopOrganizer-Setup-1.0.0.exe` 通过本机单屏及 Win10 虚拟机安装 / 启动 / 卸载实测；自动整理面板扩展、虚拟图标（回收站）参与整理 / 随分组移动、拖动分组框图标实时跟随已实现；Win11 主机外接显示器双屏启动、跨屏拖动实时跟随、副屏 100% 网格、副屏断开迁移与恢复、分辨率钳制均实测通过（修复 4 个多屏缺陷）；切换主显示器、动态缩放比例、锁屏唤醒、UAC、其它桌面工具共存等作为已知未验证环境项记录 |
-| M6 | 阶段六 | 后续扩展（V1 范围外） | 后续 | M5 | 后续 |
+| M6 | 阶段六 | 壁纸扩展（v1.1.0） | 后续 | M5 | 进行中（`feature/m6-wallpapers`，版本号 1.1.0）：M6.1 DDW 动态壁纸、M6.2 Wallpaper Engine 本地资源管理已实现并接入「壁纸」管理页，新增 22 项 Wallpapers.Tests（全量 145 项通过）；已用真实 DDW 主题（Big Sur #1、Dynamic 7）与本地 Wallpaper Engine 创意工坊 95 个资源实测；M6.3 其他小组件待后续 |
 
 里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`。
 
@@ -727,12 +727,12 @@ DesktopOrganizer/
 
 ---
 
-### M6 后续扩展（V1 范围外，仅做规划与接口预留）
+### M6 壁纸扩展（v1.1.0，M6.1 / M6.2 已实现；M6.3 其他小组件待后续）
 
 **对应原方案**：阶段六 —— DDW 动态壁纸；Wallpaper Engine 资源管理；壁纸切换和播放控制；便签、待办事项等其他小组件。
 **验收目标（原方案）**：在不破坏已有功能的情况下扩展新的模块。
 
-> V1（M1–M5）**只建立** `DesktopOrganizer.Wallpapers` 工程、`IWallpaperProvider` 接口与空实现，不实现以下具体功能、不添加入口。以下步骤供 V2 参考。
+> **2026-12-21 实现记录（`feature/m6-wallpapers`，版本号 1.1.0）**：M6.1 / M6.2 已实现并接入主窗口新增的「壁纸」管理页；M6.3 便签 / 待办小组件尚未实现，保留后续迭代。
 
 #### M6.1 DDW 动态壁纸
 
@@ -763,10 +763,27 @@ DesktopOrganizer/
 
 - 便签、待办事项等组件按 `IDesktopWidget` 统一接口接入 `Widgets/WidgetManager`，不修改组件管理系统架构。
 
+#### M6 实现记录（v1.1.0）
+
+- **M6.1 DDW 动态壁纸**：
+  - `DdwThemeParser` 解析 `.ddw`（ZIP 内 JSON 元数据 + `imageFilename` 通配图片）；`DdwTimeSelector` 按固定本地时段选图（日出 06:00–08:59、白天 09:00–16:59、日落 17:00–18:59、夜间 19:00–05:59，各时段内按进度顺序取图），返回下一次切换时间；
+  - `DdwWallpaperProvider` 管理本地主题库（`%AppData%\DesktopOrganizer\wallpapers\ddw`）：导入校验并复制 `.ddw`、扫描生成预览图（`cache\wallpapers\ddw\*_preview.*`）、按时间提取当前图片到缓存并调用 `WindowsDesktopWallpaperService`（官方 `IDesktopWallpaper` COM，支持 `monitorId` 指定显示器，失败回退 `SystemParametersInfo`）设置桌面壁纸、删除主题保留已应用缓存；
+  - `WallpaperManager` 持久化当前激活主题到 `wallpapers\state.json`，启动时恢复 DDW 主题并安排下一次自动切换定时器；应用退出释放定时器。
+- **M6.2 Wallpaper Engine 本地资源管理**：
+  - `WallpaperEngineScanner` 通过 `HKCU\Software\Valve\Steam\SteamPath` 与 `libraryfolders.vdf` 定位全部 Steam 库，扫描 `steamapps\workshop\content\431960\*\project.json`，读取名称 / 类型 / 预览图 / 描述 / 路径 / 来源；定位 `wallpaper64.exe`；
+  - `WallpaperEngineProvider` 只解析索引与元数据，不解析渲染 Scene / `.pkg`；应用时调用官方命令行 `wallpaper64.exe -control openWallpaper -file "<project.json>"`，未找到 Wallpaper Engine 时抛出明确错误提示。
+- **壁纸管理界面**：主窗口左侧导航新增「壁纸」页（`WallpapersView` / `WallpapersViewModel`）：导入 `.ddw`、重新扫描、当前壁纸摘要、DDW 与 Wallpaper Engine 资源卡片（预览图、类型、来源、路径、应用 / 删除）、当前使用标记；列表刷新原地更新行，避免滚动跳动与重复解码预览图。
+- **测试与真实素材实测**：
+  - 新增 `tests/Wallpapers.Tests`（22 项：DDW 解析 / 无效包、时段选择边界与回退、导入 / 扫描 / 应用 / 删除、Wallpaper Engine 元数据扫描与命令行参数、状态持久化与恢复），全量 `Core.Tests` 59 + `Desktop.Tests` 52 + `Wallpapers.Tests` 22 + `Widgets.Tests` 12 = **145 项全部通过**，构建 0 错误 0 警告；
+  - 真实素材：从 WinDynamicDesktop 主题目录获取免费 DDW 主题 `Big Sur #1`（5K，16 张图片，157 MB）并把本机 WinDynamicDesktop 的 `Dynamic 7` 主题打包为 `.ddw`；本机 Wallpaper Engine 创意工坊库扫描到 95 个本地资源；
+  - 实测：壁纸页正确显示 2 个 DDW + 95 个 Wallpaper Engine 资源；应用 `Big Sur #1` 后 Windows 实际桌面壁纸切换为按时段提取的图片、状态文件保存、界面显示「当前使用」与下次切换时间；重启应用自动恢复 DDW 主题并重新设置当前时段壁纸；应用 Wallpaper Engine 资源成功启动 `wallpaper64.exe` 并传入 `-control openWallpaper -file` 参数；测试结束后已恢复原桌面壁纸并清理测试数据。
+  - 测试素材保存在 `.workbuddy\wallpapers\ddw`（已 gitignore，仅本地测试使用，未提交仓库）。
+
 #### M6 验收标准
 
-- [ ] 新增壁纸模块与组件不破坏 M1–M5 已有功能（回归验收清单全部通过）
-- [ ] 自带功能（桌面整理、时钟、日历、托盘、布局保存）不受壁纸模块启用与否影响
+- [x] 新增壁纸模块与组件不破坏 M1–M5 已有功能（回归验收清单全部通过；145 项自动化测试全部通过）
+- [x] 自带功能（桌面整理、时钟、日历、托盘、布局保存）不受壁纸模块启用与否影响
+- [ ] M6.3 便签 / 待办事项等其他小组件（待后续迭代）
 
 ---
 
