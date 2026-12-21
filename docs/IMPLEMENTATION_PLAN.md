@@ -96,9 +96,9 @@ DesktopOrganizer/
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 已完成（`m4-widgets`） |
 | M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 已完成并发布 `v1.0.0`（2026-12-21）：M5.1–M5.7 全部实现；安装包 `DesktopOrganizer-Setup-1.0.0.exe` 通过本机单屏及 Win10 虚拟机安装 / 启动 / 卸载实测；自动整理面板扩展、虚拟图标（回收站）参与整理 / 随分组移动、拖动分组框图标实时跟随已实现；Win11 主机外接显示器双屏启动、跨屏拖动实时跟随、副屏 100% 网格、副屏断开迁移与恢复、分辨率钳制均实测通过（修复 4 个多屏缺陷）；切换主显示器、动态缩放比例、锁屏唤醒、UAC、其它桌面工具共存等作为已知未验证环境项记录 |
-| M6 | 阶段六 | 壁纸扩展（v1.1.0） | 后续 | M5 | 进行中（`feature/m6-wallpapers`，版本号 1.1.0）：M6.1 DDW 动态壁纸、M6.2 Wallpaper Engine 本地资源管理已实现并接入「壁纸」管理页，统一本地壁纸库目录（`wallpapers\ddw` 支持平铺 `.ddw` / 子文件夹 `.ddw` / 解压后的 `theme.json` 主题文件夹；`wallpapers\wallpaper-engine` 支持本地 Wallpaper Engine 壁纸文件夹并与 Steam 创意工坊合并扫描），新增 25 项 Wallpapers.Tests（全量 148 项通过）；已用真实 DDW 主题（Big Sur #1、Dynamic 7、Peak）与本地 Wallpaper Engine 创意工坊 95 个资源实测；M6.3 其他小组件待后续 |
+| M6 | 阶段六 | 壁纸扩展（v1.1.0） | 后续 | M5 | 已完成并发布 `v1.1.0`（2026-12-21）：M6.1 DDW 动态壁纸、M6.2 Wallpaper Engine 本地资源管理已实现并接入「壁纸」管理页，统一本地壁纸库目录（`wallpapers\ddw` 支持平铺 `.ddw` / 子文件夹 `.ddw` / 解压后的 `theme.json` 主题文件夹；`wallpapers\wallpaper-engine` 支持本地 Wallpaper Engine 壁纸文件夹并与 Steam 创意工坊合并扫描），新增 25 项 Wallpapers.Tests（全量 148 项通过）；已用真实 DDW 主题（Big Sur #1、Dynamic 7、Peak）与本地 Wallpaper Engine 创意工坊 95 个资源实测；已合并 `main`、打附注标签 `v1.1.0` 并创建 GitHub Release（`DesktopOrganizer-Setup-1.1.0.exe`）；M6.3 其他小组件待后续 |
 
-里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`。
+里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`、`v1.0.1`、`v1.1.0`。
 
 ---
 
@@ -727,12 +727,12 @@ DesktopOrganizer/
 
 ---
 
-### M6 壁纸扩展（v1.1.0，M6.1 / M6.2 已实现；M6.3 其他小组件待后续）
+### M6 壁纸扩展（v1.1.0，M6.1 / M6.2 已发布；M6.3 其他小组件待后续）
 
 **对应原方案**：阶段六 —— DDW 动态壁纸；Wallpaper Engine 资源管理；壁纸切换和播放控制；便签、待办事项等其他小组件。
 **验收目标（原方案）**：在不破坏已有功能的情况下扩展新的模块。
 
-> **2026-12-21 实现记录（`feature/m6-wallpapers`，版本号 1.1.0）**：M6.1 / M6.2 已实现并接入主窗口新增的「壁纸」管理页；M6.3 便签 / 待办小组件尚未实现，保留后续迭代。
+> **2026-12-21 发布记录（版本号 1.1.0）**：M6.1 / M6.2 已实现并接入主窗口新增的「壁纸」管理页；M6.3 便签 / 待办小组件尚未实现，保留后续迭代。`feature/m6-wallpapers` 已合并 `main`，打附注标签 `v1.1.0` 并创建 GitHub Release（附安装包 `DesktopOrganizer-Setup-1.1.0.exe`）。
 
 #### M6.1 DDW 动态壁纸
 
