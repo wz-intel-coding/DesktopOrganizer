@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using DesktopOrganizer.App.Services;
@@ -15,6 +16,10 @@ using DesktopOrganizer.Infrastructure.Configuration;
 using DesktopOrganizer.Infrastructure.Database;
 using DesktopOrganizer.Infrastructure.Logging;
 using DesktopOrganizer.Infrastructure.Windows;
+using DesktopOrganizer.Wallpapers;
+using DesktopOrganizer.Wallpapers.Ddw;
+using DesktopOrganizer.Wallpapers.WallpaperEngine;
+using DesktopOrganizer.Wallpapers.Windows;
 using DesktopOrganizer.Widgets.Calendar;
 using DesktopOrganizer.Widgets.Clock;
 using DesktopOrganizer.Widgets.Management;
@@ -40,6 +45,8 @@ public partial class App : Application
     private DesktopOrganizeViewModel? _desktopOrganizeViewModel;
     private AppearanceViewModel? _appearanceViewModel;
     private WidgetsViewModel? _widgetsViewModel;
+    private WallpapersViewModel? _wallpapersViewModel;
+    private WallpaperManager? _wallpaperManager;
     private IDesktopGroupService? _groupService;
     private IShellFileService? _shellFileService;
     private AppThemeManager? _themeManager;
@@ -79,6 +86,15 @@ public partial class App : Application
     {
         UnregisterGlobalExceptionHandlers();
         DisposeDesktopLayer();
+        try
+        {
+            _wallpaperManager?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放壁纸管理器失败", ex);
+        }
+
         try
         {
             _trayService?.Dispose();
@@ -220,6 +236,20 @@ public partial class App : Application
             groupService,
             monitorService,
             _logger);
+        var desktopWallpaperService = new WindowsDesktopWallpaperService(_logger);
+        var ddwProvider = new DdwWallpaperProvider(
+            _paths.DdwWallpapersDirectory,
+            _paths.WallpaperCacheDirectory,
+            desktopWallpaperService,
+            _logger);
+        var wallpaperEngineProvider = new WallpaperEngineProvider(
+            logger: _logger,
+            localLibraryDirectory: _paths.LocalWallpaperEngineDirectory);
+        _wallpaperManager = new WallpaperManager(
+            ddwProvider,
+            wallpaperEngineProvider,
+            _paths.WallpaperStatePath,
+            _logger);
 
         _autoStartService = new RegistryAutoStartService(logger: _logger);
         _trayService = new ShellTrayService(_logger);
@@ -245,9 +275,16 @@ public partial class App : Application
             _desktopCoordinator,
             ApplyTheme);
         _widgetsViewModel = new WidgetsViewModel(_widgetManager, monitorService);
+        _wallpapersViewModel = new WallpapersViewModel(_wallpaperManager)
+        {
+            PickDdwFile = PickDdwFile,
+            ConfirmRemove = ConfirmRemoveWallpaper,
+            OpenWallpaperFolder = OpenWallpaperFolder
+        };
         _mainViewModel = new MainViewModel(
             _desktopOrganizeViewModel,
             _widgetsViewModel,
+            _wallpapersViewModel,
             _appearanceViewModel,
             new GeneralSettingsViewModel(
                 _autoStartService,
@@ -318,6 +355,15 @@ public partial class App : Application
         {
             _logger.Error("刷新小组件列表失败", ex);
         }
+
+        try
+        {
+            await _wallpaperManager.RestoreActiveAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("恢复壁纸状态失败", ex);
+        }
     }
 
     private async Task ToggleAllWidgetsVisibleAsync(bool visible)
@@ -379,6 +425,45 @@ public partial class App : Application
         }
 
         return dialog.ShowDialog() == true;
+    }
+
+    private string? PickDdwFile()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择 DDW 动态壁纸文件",
+            Filter = "DDW 动态壁纸 (*.ddw)|*.ddw|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        var result = _mainWindow is { IsVisible: true } ? dialog.ShowDialog(_mainWindow) : dialog.ShowDialog();
+        return result == true ? dialog.FileName : null;
+    }
+
+    private bool ConfirmRemoveWallpaper(string name)
+    {
+        return MessageBox.Show(
+            $"确定要删除 DDW 主题「{name}」吗？\n\n仅删除软件壁纸库中的主题文件或文件夹，不会修改系统当前桌面壁纸。",
+            AppInfo.DisplayName,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
+
+    private void OpenWallpaperFolder()
+    {
+        if (_paths is null)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(_paths.WallpapersDirectory);
+        Directory.CreateDirectory(_paths.DdwWallpapersDirectory);
+        Directory.CreateDirectory(_paths.LocalWallpaperEngineDirectory);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_paths.WallpapersDirectory}\"")
+        {
+            UseShellExecute = true
+        });
     }
 
     private void ApplyTheme(AppTheme theme)
@@ -617,6 +702,15 @@ public partial class App : Application
 
         try
         {
+            _wallpaperManager?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("释放壁纸管理器失败", ex);
+        }
+
+        try
+        {
             _trayService?.Dispose();
         }
         catch (Exception ex)
@@ -740,6 +834,7 @@ public partial class App : Application
         }
 
         DisposeDesktopLayer();
+        _wallpaperManager?.Dispose();
 
         try
         {
