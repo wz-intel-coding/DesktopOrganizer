@@ -153,7 +153,7 @@ DesktopOrganizer/
 └── installer/
 ```
 
-> 当前状态：M1 已完成（`m1-base-framework`）；M2 已按方案 A′（D-11）完成（`m2-desktop-integration`）；M3 桌面管理功能已完成并合并 `main`、打标签 `m3-desktop-management`（M3.1 默认 4 分组与管理页、M3.2 拖动 / 缩放 / 锁定、M3.3 折叠释放与组内排序、M3.4 主题与分组颜色、M3.5 隐藏 / 显示全部分组、M3.6 自动分类与预览、M3.7 `ShellFileService`、M3.8 管理页面完善；`Core.Tests` 57 + `Desktop.Tests` 34 = 91 项测试通过（含 M3 评审缺陷修复）；构建 0 错误 0 警告；多显示器 / Windows 10 真机验证留待 M5 兼容性测试阶段）。M3 评审缺陷（M3-1 ~ M3-3）已修复并合并 `main`；M4 小组件功能已完成真机验收、合并 `main` 并打标签 `m4-widgets`（WidgetHost、数字时钟、模拟时钟、桌面日历、WidgetManager、小组件管理页、托盘显隐与全局布局锁定；`Widgets.Tests` 12 + `Core.Tests` 57 + `Desktop.Tests` 34 = **103 项测试通过**，构建 0 错误 0 警告）。M5 开发完成待发布（`feature/m5-release`）：M5.1 开机启动、M5.2 显示器变化适配、M5.3 异常退出恢复、M5.4 低资源基线优化、M5.5 兼容性记录、M5.6 安装包脚本（Inno Setup + win-x64 自包含发布）均已完成；`Desktop.Tests` 增至 36，累计 **107 项测试通过**，版本号升至 1.0.0。待执行门禁：编译 Inno Setup 安装包并实测安装 / 卸载、补测兼容性矩阵未验证项、打 `v1.0.0` 标签与 GitHub Release。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) 各里程碑实现记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
+> 当前状态：M1 已完成（`m1-base-framework`）；M2 已按方案 A′（D-11）完成（`m2-desktop-integration`）；M3 桌面管理功能已完成并合并 `main`、打标签 `m3-desktop-management`（M3.1 默认 4 分组与管理页、M3.2 拖动 / 缩放 / 锁定、M3.3 折叠释放与组内排序、M3.4 主题与分组颜色、M3.5 隐藏 / 显示全部分组、M3.6 自动分类与预览、M3.7 `ShellFileService`、M3.8 管理页面完善；`Core.Tests` 57 + `Desktop.Tests` 34 = 91 项测试通过（含 M3 评审缺陷修复）；构建 0 错误 0 警告；多显示器 / Windows 10 真机验证留待 M5 兼容性测试阶段）。M3 评审缺陷（M3-1 ~ M3-3）已修复并合并 `main`；M4 小组件功能已完成真机验收、合并 `main` 并打标签 `m4-widgets`（WidgetHost、数字时钟、模拟时钟、桌面日历、WidgetManager、小组件管理页、托盘显隐与全局布局锁定；`Widgets.Tests` 12 + `Core.Tests` 57 + `Desktop.Tests` 34 = **103 项测试通过**，构建 0 错误 0 警告）。M5 开发完成待发布（`feature/m5-release`）：M5.1 开机启动、M5.2 显示器变化适配、M5.3 异常退出恢复、M5.4 低资源基线优化、M5.5 兼容性记录、M5.6 安装包（Inno Setup 7.1.1 编译出 `dist/DesktopOrganizer-Setup-1.0.0.exe`，已完成本机单屏静默安装 / 启动 / 基础功能 / 运行中卸载实测）均已完成；`Desktop.Tests` 增至 36，累计 **107 项测试通过**，版本号升至 1.0.0。待执行门禁：补测兼容性矩阵未验证项（外接显示器、Win10 虚拟机等）、合并 `main`、打 `v1.0.0` 标签与 GitHub Release。详见 [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) 各里程碑实现记录与 [M2_POC_RESULTS.md](docs/M2_POC_RESULTS.md) 第 11 节。
 
 ## 本地数据存储
 
@@ -186,7 +186,7 @@ DesktopOrganizer/
 | 阶段二 | M2 Windows 桌面集成（最高优先级） | 获取桌面文件 / 图标位置、分组显示层、拖拽、归属判断、Explorer 重启恢复、多显示器与 DPI | 真正能够在 Windows 桌面上创建分组，并正常管理真实桌面文件 | 已完成（`m2-desktop-integration`）；M2.1–M2.6 自测 51 项测试通过；多显示器 / Win10 真机验证作为环境限制项经用户确认接受，留待 M5 兼容性阶段 |
 | 阶段三 | M3 桌面管理功能 | 分组增删改、大小位置、拖拽归类、排序、自动分类、透明度与颜色、一键隐藏显示 | 能够完成日常桌面整理工作 | 已完成（`m3-desktop-management`）；M3.1–M3.9 与评审缺陷修复后自测 91 项测试通过 |
 | 阶段四 | M4 小组件功能 | 数字时钟、模拟时钟、桌面日历、组件管理中心、布局保存恢复 | 时钟和日历可以独立运行，并且可以自由摆放在桌面上 | 已完成（`m4-widgets`）；M4.1–M4.8 真机验收通过，`Widgets.Tests` 12 项通过 |
-| 阶段五 | M5 完善和发布 | 开机启动、多显示器适配、异常恢复、低资源占用、Win10/11 兼容、安装包与卸载 | 可以作为正常的 Windows 桌面软件长期使用 | 开发完成待发布（`feature/m5-release`）：M5.1–M5.6 已实现；安装包编译与 v1.0.0 发布待执行 |
+| 阶段五 | M5 完善和发布 | 开机启动、多显示器适配、异常恢复、低资源占用、Win10/11 兼容、安装包与卸载 | 可以作为正常的 Windows 桌面软件长期使用 | 开发完成待发布（`feature/m5-release`）：M5.1–M5.7 已实现；安装包已编译并通过本机单屏安装 / 启动 / 卸载实测；待补测兼容性矩阵后合并 `main`、打 `v1.0.0` 标签并发布 GitHub Release |
 | 阶段六 | M6 后续扩展（V1 范围外） | DDW 动态壁纸、Wallpaper Engine 资源管理、其他小组件 | 在不破坏已有功能的情况下扩展新模块 | 后续 |
 
 每个里程碑的任务拆分、详细步骤与验收清单见 [实现方案与里程碑计划](docs/IMPLEMENTATION_PLAN.md)。

@@ -65,3 +65,4 @@ $RECYCLE.BIN/
 installer/Output/
 installer/*.exe
 installer/*.msi
+dist/

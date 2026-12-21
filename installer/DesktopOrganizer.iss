@@ -65,8 +65,8 @@ begin
     UserDataDir := ExpandConstant('{userappdata}\DesktopOrganizer');
     if DirExists(UserDataDir) then
     begin
-      if MsgBox('是否同时删除 Desktop Organizer 的用户数据（分组配置、数据库、日志）？' + #13#10 +
-                '选择“否”将保留数据，便于以后重新安装时恢复。', mbConfirmation, MB_YESNO) = IDYES then
+      if SuppressibleMsgBox('是否同时删除 Desktop Organizer 的用户数据（分组配置、数据库、日志）？' + #13#10 +
+                '选择“否”将保留数据，便于以后重新安装时恢复。', mbConfirmation, MB_YESNO, IDNO) = IDYES then
       begin
         DelTree(UserDataDir, True, True, True);
       end;

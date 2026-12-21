@@ -95,7 +95,7 @@ DesktopOrganizer/
 | M2 | 阶段二 | Windows 桌面集成（含 M2.0 技术验证门禁） | **最高** | M1 | 已完成（`m2-desktop-integration`）；多显示器 / Win10 真机验证作为环境限制项经用户 2026-12-19 确认接受 |
 | M3 | 阶段三 | 桌面管理功能 | 高 | M2 | 已完成（`m3-desktop-management`） |
 | M4 | 阶段四 | 小组件功能 | 高 | M3 | 已完成（`m4-widgets`） |
-| M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 开发完成待发布（`feature/m5-release`）：M5.1–M5.6 已实现；安装包编译与 v1.0.0 发布待执行 |
+| M5 | 阶段五 | 完善和发布 | 高 | M3、M4 | 开发完成待发布（`feature/m5-release`）：M5.1–M5.7 已实现；安装包已编译并通过本机单屏安装 / 启动 / 基础功能 / 卸载实测；待补测兼容性矩阵（外接显示器、Win10 虚拟机等）后合并 `main`、打 `v1.0.0` 标签并发布 GitHub Release |
 | M6 | 阶段六 | 后续扩展（V1 范围外） | 后续 | M5 | 后续 |
 
 里程碑完成后在 `main` 分支打标签：`m1-base-framework`、`m2-desktop-integration`、`m3-desktop-management`、`m4-widgets`、`m5-release`、`v1.0.0`。
@@ -644,8 +644,9 @@ DesktopOrganizer/
 > - **M5.3 异常退出与恢复**：M1 已实现的 `session.lock`、全局异常捕获与 `TryRestoreNativeDesktopState`（释放协调器 / 面板宿主 / 图标宿主 / 组件管理器并隐藏主窗口）沿用；真机强制结束进程后校验 `session.lock` 残留、重启日志出现「检测到上次会话异常退出，将执行恢复对账」、桌面分组层重建、已保存的 2 个小组件恢复。
 > - **M5.4 低资源占用优化**：数字时钟日期 / 星期行仅在内容变化时更新（避免每秒无意义布局）；时钟定时器对齐整秒且隐藏时停止、日历仅零点定时器触发；数据库写入保持在拖动 / 缩放结束与设置变更时；日志按天滚动与保留天数清理沿用。基线（15 秒采样）：无组件 0.31%–0.42% 单核、工作集 129–131 MB；1 数字时钟 + 1 日历可见 0.52%–1.25% 单核、工作集 175–180 MB。空载平均满足 D-10「空闲 CPU 平均 ≤ 1%」目标。轮询取舍：桌面图标快照 1200ms + DefView 1000ms 为响应速度与空闲 CPU 的折中（已在评审观察项记录）。
 > - **M5.5 兼容性记录**：当前环境 Windows 11 26H2（Build 26300.10253）x64、单显示器 2560×1600 @150% DPI，M1–M5.4 全部真机功能验证通过；Windows 10、多显示器不同 DPI、100%/125%/200% 缩放、切换主显示器、分辨率变化、锁屏 / 睡眠唤醒、UAC 弹窗、常见壁纸软件共存等项因环境受限未实测，作为已知未验证项留给发布前人工补测（M2 起用户已确认接受该环境限制）。
-> - **M5.6 安装包**：`DesktopOrganizer.App.csproj` 版本升至 `1.0.0`；新增 `installer/publish.ps1`（`dotnet publish -c Release -r win-x64 --self-contained true`，已实测发布成功）与 `installer/DesktopOrganizer.iss`（Inno Setup 6，按用户安装无需管理员权限，开始菜单快捷方式 + 可选桌面快捷方式，安装后可启动；卸载时结束进程、删除 `HKCU\...\Run\DesktopOrganizer` 启动项，并弹窗询问是否删除 `%AppData%\DesktopOrganizer` 用户数据，默认保留）。当前环境未安装 Inno Setup 6，安装包 `.exe` 尚未编译，安装 / 卸载实测待执行。
-> - **M5.7 测试**：`Core.Tests` 59 + `Desktop.Tests` 36 + `Widgets.Tests` 12 = **107 项全部通过**，`dotnet build DesktopOrganizer.slnx` 0 错误 0 警告；Release win-x64 自包含发布构建通过。待完成发布门禁：编译安装包并实测安装 / 启动 / 卸载、发布前补测兼容性矩阵中未验证项、打 `v1.0.0` 标签与创建 GitHub Release。
+> - **M5.6 安装包**：`DesktopOrganizer.App.csproj` 版本升至 `1.0.0`；新增 `installer/publish.ps1`（`dotnet publish -c Release -r win-x64 --self-contained true`，已实测发布成功）与 `installer/DesktopOrganizer.iss`（按用户安装无需管理员权限，开始菜单快捷方式 + 可选桌面快捷方式，安装后可启动；卸载时结束进程、删除 `HKCU\...\Run\DesktopOrganizer` 启动项，并通过 `SuppressibleMsgBox` 询问是否删除 `%AppData%\DesktopOrganizer` 用户数据，默认保留，静默卸载不阻塞）。2026-12-21 使用本机已安装的 Inno Setup 7.1.1 编译成功，生成 `dist/DesktopOrganizer-Setup-1.0.0.exe`（约 47.7 MB，`dist/` 已加入 `.gitignore`）。
+> - **M5.6 本机单屏安装 / 卸载实测（2026-12-21，通过）**：静默安装（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`）退出码 0，安装至 `%LocalAppData%\Programs\DesktopOrganizer`（418 个文件，`DesktopOrganizer.exe` 文件版本 1.0.0.0、`unins000.exe` 存在），创建开始菜单快捷方式「Desktop Organizer」，默认不创建桌面快捷方式（符合默认不勾选）；启动已安装程序后进程存活、主窗口「Desktop Organizer」正常显示，日志记录 v1.0.0 启动、4 个默认分组创建、桌面分组层初始化完成；通用设置页点击「开启开机启动」后注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\DesktopOrganizer` 写入 `"<安装目录>\DesktopOrganizer.exe" --autostart` 且按钮切换为「关闭开机启动」；小组件页添加「数字时钟」后新增组件顶层窗口并记录日志；应用保持运行时执行静默卸载，退出码 0，`taskkill` 结束进程，安装目录、开始菜单快捷方式、卸载注册表项与开机启动项全部清除，`%AppData%\DesktopOrganizer` 用户数据按默认保留（静默弹窗默认选择「否」）；测试产生的 AppData 与临时日志已清理。
+> - **M5.7 测试**：`Core.Tests` 59 + `Desktop.Tests` 36 + `Widgets.Tests` 12 = **107 项全部通过**，`dotnet build DesktopOrganizer.slnx` 0 错误 0 警告；Release win-x64 自包含发布构建通过。待完成发布门禁：补测兼容性矩阵中未验证项（外接显示器 / 多屏不同 DPI / 热插拔、Win10 虚拟机安装与运行、锁屏唤醒、UAC 等）、合并 `main`、打 `v1.0.0` 标签与创建 GitHub Release。
 >
 > **M5.1 实现记录（2026-12-19，`feature/m5-release`）**：新增 `RegistryAutoStartService`（`Infrastructure/Windows`），读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `DesktopOrganizer` 项，命令行格式 `"<exe>" --autostart`；`IsEnabledAsync` 以注册表实际状态为准并与当前可执行文件路径比对（程序目录迁移后旧路径不误判为已开启）。通用设置页显示实际状态（已开启 / 未开启）与「开启开机启动 / 关闭开机启动」按钮，切换时同步注册表与 `AppSettings.autoStart`；`--autostart` 启动时主管理窗口保持隐藏、静默驻留系统托盘。新增 2 项测试（使用临时 HKCU 子键隔离，不污染真实启动项并自动清理）：读写与移除启动项、路径变化后不误判并覆写。真机验证：界面开启后注册表写入正确命令行且 `autoStart=true`；`--autostart` 启动进程存活、主窗口不可见并记录「以开机启动模式运行」；正常重启后回显「已开启」；界面关闭后启动项移除、`autoStart=false`；测试结束已清理启动项与测试数据。全量测试 `Core.Tests` 59 + `Desktop.Tests` 34 + `Widgets.Tests` 12 = **105 项全部通过**，构建 0 错误 0 警告。
 
@@ -714,7 +715,7 @@ DesktopOrganizer/
 - [x] 强制结束进程后重启软件，分组、图标归属、组件布局全部恢复，原生桌面完好（真机强制结束进程后 `session.lock` 残留、重启日志记录「检测到上次会话异常退出，将执行恢复对账」、桌面分组层重建、2 个小组件恢复；`TryRestoreNativeDesktopState` 在致命异常时关闭面板与组件窗口）
 - [x] 空闲 CPU 平均 ≤ 1%，无逐帧刷新；内存占用处于合理范围并记录基线（M5.4 实测：无组件 0.31%–0.42% / 129–131 MB；1 数字时钟 + 1 日历可见 0.52%–1.25% / 175–180 MB；数字时钟日期行仅在日期变化时更新，组件隐藏停止定时器，无逐帧动画）
 - [ ] Windows 10 / Windows 11 兼容性测试矩阵无阻断性问题（当前环境 Win11 26H2 x64 / 单屏 2560×1600 @150% 通过；Win10、多屏不同 DPI、100%/125%/200%、锁屏唤醒、UAC、其它桌面工具共存等未验证，作为环境限制项记录）
-- [ ] 安装包可正常安装、启动、卸载；卸载后无残留进程、快捷方式与启动项（Inno Setup 脚本 `installer/DesktopOrganizer.iss` 与 `installer/publish.ps1` 已就绪，`dotnet publish -c Release -r win-x64 --self-contained true` 验证通过；当前环境未安装 Inno Setup 6，安装包尚未编译与安装 / 卸载实测）
+- [x] 安装包可正常安装、启动、卸载；卸载后无残留进程、快捷方式与启动项（2026-12-21 使用 Inno Setup 7.1.1 编译 `dist/DesktopOrganizer-Setup-1.0.0.exe` 并完成本机单屏静默安装 → 启动已安装程序 → 基础功能与开机启动 → 应用运行中静默卸载全流程实测：安装目录 / 开始菜单快捷方式 / 版本 1.0.0 / 默认 4 分组 / 添加数字时钟 / Run 启动项写入与清除均通过，卸载后无残留进程、程序文件、快捷方式、卸载项与启动项，用户数据默认保留；Win10 虚拟机内安装 / 卸载留待兼容性矩阵补测）
 - [x] 第 2.1 节 13 项必须完成的功能逐项验收通过（M1–M4 已逐项验收；M5.1–M5.4 补充验证开机启动、异常恢复与资源基线）
 - [x] 第 2 节「第一版明确不做的功能」确认未引入（未引入云同步、账号、AI、天气、壁纸商店、Wallpaper Engine 渲染引擎、复杂日程、任务栏修改）
 - [x] `dotnet build DesktopOrganizer.slnx` 0 错误、0 新增警告
