@@ -67,6 +67,7 @@ public sealed class DesktopGroup
 public sealed class DesktopItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    /// <summary>图标 Key（DesktopIconInfo.Key）：文件系统项目为文件路径，系统虚拟图标为 shell:&lt;PIDL 十六进制&gt;。</summary>
     public string FilePath { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string GroupId { get; set; } = string.Empty;
@@ -319,7 +320,7 @@ CREATE TABLE IF NOT EXISTS AppSettings (
 | 表 | 说明 |
 | --- | --- |
 | `DesktopGroups` | `Id` 为 32 位无连字符 GUID 字符串；`Name` 在服务层校验非空、最长 30 字符且不重名（不区分大小写）；`BackgroundColor` 格式 `#RRGGBB`；`Opacity` 取值 0.0–1.0；`SortOrder` 为分组列表顺序 |
-| `DesktopItems` | 只保存已归入分组的项目，未分组项目不建记录；`FilePath` 唯一且不区分大小写，保证同一文件最多属于一个分组；`DisplayName` 随桌面重命名同步更新；删除分组时由外键 `ON DELETE CASCADE` 级联删除归属记录（图标回到未分组状态） |
+| `DesktopItems` | 只保存已归入分组的项目，未分组项目不建记录；`FilePath` 列名保留兼容（v1.0.0 未改名），实际存储图标 Key（`DesktopIconInfo.Key`）：文件系统项目为文件路径，系统虚拟图标（回收站 / 此电脑 / 控制面板等）为 `shell:<PIDL 十六进制>`；唯一且不区分大小写，保证同一项目最多属于一个分组；`DisplayName` 随桌面重命名同步更新；删除分组时由外键 `ON DELETE CASCADE` 级联删除归属记录（图标回到未分组状态）；`IShellFileService` 所有文件操作入口对 `shell:` 前缀 Key 抛出 `NotSupportedException`，不执行文件操作 |
 | `Widgets` | `Width` / `Height` 为组件尺寸；`SettingsJson` 保存组件个性化配置（见 6.4）；`Id` 为组件实例 ID，同类型可有多个实例 |
 | `AppSettings` | 通用配置键值表，键约定见 4.4 |
 

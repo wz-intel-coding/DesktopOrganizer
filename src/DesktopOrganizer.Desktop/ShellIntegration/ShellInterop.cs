@@ -530,6 +530,8 @@ internal static class DesktopNativeMethods
 
     // ---- 原生弹出菜单（桌面分组标题栏右键菜单） ----
     public const uint MF_STRING = 0x0;
+    public const uint MF_GRAYED = 0x1;
+    public const uint MF_DISABLED = 0x2;
     public const uint MF_SEPARATOR = 0x800;
     public const uint TPM_LEFTALIGN = 0x0;
     public const uint TPM_RIGHTBUTTON = 0x2;

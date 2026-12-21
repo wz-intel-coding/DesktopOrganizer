@@ -25,6 +25,7 @@ public sealed class SqliteDatabaseInitializer : IDatabaseInitializer
 
         CREATE TABLE IF NOT EXISTS DesktopItems (
             Id          TEXT    NOT NULL PRIMARY KEY,
+            -- 列名沿用 FilePath 保持兼容；实际存储 DesktopIconInfo.Key（文件路径或系统虚拟图标 shell:<PIDL 十六进制>）
             FilePath    TEXT    NOT NULL COLLATE NOCASE UNIQUE,
             DisplayName TEXT    NOT NULL,
             GroupId     TEXT    NOT NULL,
