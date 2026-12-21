@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using DesktopOrganizer.Core.Models;
 
 namespace DesktopOrganizer.Desktop.ShellIntegration;
 
@@ -16,7 +17,7 @@ internal sealed record ShellDesktopItem(
 internal sealed class DesktopShellSession : IDisposable
 {
     /// <summary>系统虚拟图标（无文件系统路径）的 Key 前缀，后接 PIDL 字节的十六进制字符串。</summary>
-    internal const string VirtualKeyPrefix = "shell:";
+    internal const string VirtualKeyPrefix = DesktopIconInfo.VirtualKeyPrefix;
 
     private readonly List<object> _comObjects = new();
     private readonly Dictionary<string, CachedIconMetadata> _metadataCache = new(StringComparer.Ordinal);

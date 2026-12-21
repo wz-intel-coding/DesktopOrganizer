@@ -3,6 +3,9 @@ namespace DesktopOrganizer.Core.Models;
 /// <summary>从桌面读取到的图标信息（运行时信息，不落库）。</summary>
 public sealed class DesktopIconInfo
 {
+    /// <summary>系统虚拟图标（无文件系统路径）Key 的前缀，后接 PIDL 字节的十六进制字符串。</summary>
+    public const string VirtualKeyPrefix = "shell:";
+
     /// <summary>文件系统路径；系统虚拟图标（此电脑、回收站等）为 null。</summary>
     public string? FilePath { get; init; }
 

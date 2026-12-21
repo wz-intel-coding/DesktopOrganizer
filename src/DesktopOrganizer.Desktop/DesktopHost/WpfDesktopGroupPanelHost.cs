@@ -682,10 +682,14 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
 
         try
         {
-            DesktopNativeMethods.AppendMenuW(menu, DesktopNativeMethods.MF_STRING, new IntPtr(MenuRename), "重命名");
+            // 全局「锁定桌面布局」时禁止通过标题栏菜单执行布局变更（重命名 / 折叠展开 / 删除分组），仅保留锁定开关
+            var layoutFlags = _globalLayoutLocked
+                ? DesktopNativeMethods.MF_STRING | DesktopNativeMethods.MF_GRAYED | DesktopNativeMethods.MF_DISABLED
+                : DesktopNativeMethods.MF_STRING;
+            DesktopNativeMethods.AppendMenuW(menu, layoutFlags, new IntPtr(MenuRename), "重命名");
             DesktopNativeMethods.AppendMenuW(
                 menu,
-                DesktopNativeMethods.MF_STRING,
+                layoutFlags,
                 new IntPtr(MenuToggleCollapse),
                 descriptor.IsCollapsed ? "展开" : "折叠");
             DesktopNativeMethods.AppendMenuW(
@@ -694,7 +698,7 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
                 new IntPtr(MenuToggleLock),
                 descriptor.IsLocked ? "解锁" : "锁定");
             DesktopNativeMethods.AppendMenuW(menu, DesktopNativeMethods.MF_SEPARATOR, IntPtr.Zero, null);
-            DesktopNativeMethods.AppendMenuW(menu, DesktopNativeMethods.MF_STRING, new IntPtr(MenuDelete), "删除分组");
+            DesktopNativeMethods.AppendMenuW(menu, layoutFlags, new IntPtr(MenuDelete), "删除分组");
 
             if (!DesktopNativeMethods.GetCursorPos(out var cursor))
             {
@@ -716,6 +720,14 @@ public sealed class WpfDesktopGroupPanelHost : IDesktopGroupPanelHost, IDisposab
                 MenuDelete => DesktopGroupPanelAction.Delete,
                 _ => null
             };
+            if (action is not null &&
+                _globalLayoutLocked &&
+                action.Value != DesktopGroupPanelAction.ToggleLock)
+            {
+                // 防御性校验：即使菜单项被绕过触发，全局锁定期间也忽略布局变更动作
+                action = null;
+            }
+
             if (action is not null)
             {
                 // 延迟到弹出菜单返回后再通知上层（避免在窗口过程内销毁 / 重建面板）

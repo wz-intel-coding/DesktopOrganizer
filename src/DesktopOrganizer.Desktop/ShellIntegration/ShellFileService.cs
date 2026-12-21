@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using DesktopOrganizer.Core.Interfaces;
+using DesktopOrganizer.Core.Models;
 
 namespace DesktopOrganizer.Desktop.ShellIntegration;
 
@@ -26,10 +27,7 @@ public sealed class ShellFileService : IShellFileService
 
     public void Open(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            throw new ArgumentException("文件路径不能为空。", nameof(filePath));
-        }
+        EnsureFileSystemPath(filePath, nameof(filePath));
 
         if (!File.Exists(filePath) && !Directory.Exists(filePath))
         {
@@ -42,10 +40,7 @@ public sealed class ShellFileService : IShellFileService
 
     public void OpenContainingFolder(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            throw new ArgumentException("文件路径不能为空。", nameof(filePath));
-        }
+        EnsureFileSystemPath(filePath, nameof(filePath));
 
         if (!File.Exists(filePath) && !Directory.Exists(filePath))
         {
@@ -60,10 +55,7 @@ public sealed class ShellFileService : IShellFileService
     public Task RenameAsync(string filePath, string newName, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            throw new ArgumentException("文件路径不能为空。", nameof(filePath));
-        }
+        EnsureFileSystemPath(filePath, nameof(filePath));
 
         if (string.IsNullOrWhiteSpace(newName))
         {
@@ -113,10 +105,7 @@ public sealed class ShellFileService : IShellFileService
     public Task DeleteToRecycleBinAsync(string filePath, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            throw new ArgumentException("文件路径不能为空。", nameof(filePath));
-        }
+        EnsureFileSystemPath(filePath, nameof(filePath));
 
         if (!File.Exists(filePath) && !Directory.Exists(filePath))
         {
@@ -148,6 +137,20 @@ public sealed class ShellFileService : IShellFileService
 
         _logger?.Info($"已删除到回收站：{filePath}");
         return Task.CompletedTask;
+    }
+
+    /// <summary>校验路径非空且不是系统虚拟图标 Key（shell:&lt;PIDL&gt;），虚拟图标不支持文件操作。</summary>
+    private static void EnsureFileSystemPath(string filePath, string paramName)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            throw new ArgumentException("文件路径不能为空。", paramName);
+        }
+
+        if (filePath.StartsWith(DesktopIconInfo.VirtualKeyPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException("系统虚拟图标（回收站、此电脑等）不支持文件操作。");
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]

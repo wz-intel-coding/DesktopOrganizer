@@ -421,6 +421,61 @@ public sealed class DesktopLayoutCoordinatorTests
     }
 
     [Fact]
+    public async Task VirtualIconKey_ReloadReconciliation_KeepsMembership()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "文件夹", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddIcon(@"C:\D\a.txt", 35, 2);
+        harness.AddVirtualIcon("shell:recycle", "回收站", isFolder: true, 150, 2);
+        await harness.ItemService.AssignToGroupAsync("shell:recycle", "回收站", group.Id);
+        await harness.Coordinator.InitializeAsync();
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition("shell:recycle"));
+
+        // 重启 / Explorer 重建对账：按 Key 匹配虚拟图标，归属保留并重新排布
+        await harness.Coordinator.ReloadAndApplyAsync(force: true);
+
+        var item = await harness.ItemService.GetByFilePathAsync("shell:recycle");
+        Assert.NotNull(item);
+        Assert.Equal(group.Id, item.GroupId);
+        Assert.Equal("回收站", item.DisplayName);
+        Assert.Equal((1300, 704), harness.IconHost.GetPosition("shell:recycle"));
+    }
+
+    [Fact]
+    public async Task VirtualIconKey_RemovedEvent_RemovesMembership()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "文件夹", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddVirtualIcon("shell:recycle", "回收站", isFolder: true, 150, 2);
+        await harness.ItemService.AssignToGroupAsync("shell:recycle", "回收站", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        harness.IconHost.SimulateRemove("shell:recycle");
+
+        await WaitUntilAsync(async () => await harness.ItemService.GetByFilePathAsync("shell:recycle") is null);
+        Assert.Null(await harness.ItemService.GetByFilePathAsync("shell:recycle"));
+    }
+
+    [Fact]
+    public async Task VirtualIconRenamedFallback_KeepsDisplayName_WithoutShellKeyGarbage()
+    {
+        using var harness = new CoordinatorHarness();
+        var group = harness.AddGroup("g1", "文件夹", 1250, 620, 780, 540, collapsed: false, sortOrder: 0);
+        harness.AddVirtualIcon("shell:recycle", "回收站", isFolder: true, 150, 2);
+        await harness.ItemService.AssignToGroupAsync("shell:recycle", "回收站", group.Id);
+        await harness.Coordinator.InitializeAsync();
+
+        // 模拟虚拟图标 Key 变化且新 Key 尚未出现在图标快照中（兜底路径）：显示名沿用原值而非 shell:XXXX
+        harness.IconHost.SimulateVirtualKeyRename("shell:recycle", "shell:recycle_v2");
+
+        await WaitUntilAsync(async () => await harness.ItemService.GetByFilePathAsync("shell:recycle_v2") is not null);
+        var renamed = await harness.ItemService.GetByFilePathAsync("shell:recycle_v2");
+        Assert.NotNull(renamed);
+        Assert.Equal("回收站", renamed.DisplayName);
+        Assert.Equal(group.Id, renamed.GroupId);
+    }
+
+    [Fact]
     public async Task PanelBoundsChanging_PreviewsIconsWithoutPersisting_ThenBoundsChangedPersists()
     {
         using var harness = new CoordinatorHarness();
@@ -1039,6 +1094,18 @@ public sealed class DesktopLayoutCoordinatorTests
             {
                 Kind = DesktopChangeKind.Removed,
                 FilePath = itemKey
+            });
+        }
+
+        /// <summary>模拟虚拟图标 Key 变化且新 Key 未进入当前图标快照（用于验证 Renamed 兜底显示名）。</summary>
+        public void SimulateVirtualKeyRename(string oldKey, string newKey)
+        {
+            Icons.RemoveAll(i => string.Equals(i.Key, oldKey, StringComparison.OrdinalIgnoreCase));
+            IconsChanged?.Invoke(this, new DesktopIconsChangedEventArgs
+            {
+                Kind = DesktopChangeKind.Renamed,
+                OldFilePath = oldKey,
+                FilePath = newKey
             });
         }
 

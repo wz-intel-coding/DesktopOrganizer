@@ -914,9 +914,28 @@ public sealed class DesktopLayoutCoordinator : IDisposable
                     {
                         var icons = await _iconHost.GetIconsAsync();
                         var displayName = icons.FirstOrDefault(icon =>
-                                              string.Equals(icon.Key, e.FilePath, StringComparison.OrdinalIgnoreCase))?.DisplayName
-                                          ?? Path.GetFileName(e.FilePath!);
-                        await _itemService.SyncRenamedAsync(e.OldFilePath!, e.FilePath!, displayName);
+                            string.Equals(icon.Key, e.FilePath, StringComparison.OrdinalIgnoreCase))?.DisplayName;
+                        if (string.IsNullOrWhiteSpace(displayName))
+                        {
+                            if (e.FilePath!.StartsWith(DesktopIconInfo.VirtualKeyPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                // 虚拟图标没有文件系统路径，不能用 Path.GetFileName 推导显示名（会得到 shell:XXXX 乱码）：
+                                // 沿用原显示名；若原归属记录已不存在则跳过本次同步
+                                var existing = await _itemService.GetByFilePathAsync(e.OldFilePath!);
+                                if (existing is null)
+                                {
+                                    break;
+                                }
+
+                                displayName = existing.DisplayName;
+                            }
+                            else
+                            {
+                                displayName = Path.GetFileName(e.FilePath!);
+                            }
+                        }
+
+                        await _itemService.SyncRenamedAsync(e.OldFilePath!, e.FilePath!, displayName ?? string.Empty);
                         break;
                     }
 

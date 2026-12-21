@@ -1,3 +1,4 @@
+using DesktopOrganizer.Core.Models;
 using DesktopOrganizer.Desktop.ShellIntegration;
 
 namespace Desktop.Tests;
@@ -77,5 +78,16 @@ public sealed class ShellFileServiceTests : IDisposable
         Assert.Throws<FileNotFoundException>(() => _service.Open(Path.Combine(_directory, "missing.txt")));
         await Assert.ThrowsAsync<FileNotFoundException>(() =>
             _service.DeleteToRecycleBinAsync(Path.Combine(_directory, "missing.txt")));
+    }
+
+    [Fact]
+    public async Task Operations_RejectVirtualIconKeys()
+    {
+        // M5-1：DesktopItems.FilePath 可能承载系统虚拟图标的 shell: 标识，文件操作必须明确拒绝
+        var virtualKey = DesktopIconInfo.VirtualKeyPrefix + "recycle";
+        Assert.Throws<NotSupportedException>(() => _service.Open(virtualKey));
+        Assert.Throws<NotSupportedException>(() => _service.OpenContainingFolder(virtualKey));
+        await Assert.ThrowsAsync<NotSupportedException>(() => _service.RenameAsync(virtualKey, "new.txt"));
+        await Assert.ThrowsAsync<NotSupportedException>(() => _service.DeleteToRecycleBinAsync(virtualKey));
     }
 }

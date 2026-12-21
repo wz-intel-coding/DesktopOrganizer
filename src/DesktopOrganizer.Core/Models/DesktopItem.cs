@@ -5,6 +5,7 @@ public sealed class DesktopItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>图标 Key（DesktopIconInfo.Key）：文件系统项目为文件路径，系统虚拟图标为 shell:&lt;PIDL 十六进制&gt;。</summary>
     public string FilePath { get; set; } = string.Empty;
 
     public string DisplayName { get; set; } = string.Empty;
